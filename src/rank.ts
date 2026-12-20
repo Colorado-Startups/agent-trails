@@ -1,4 +1,5 @@
-import { key, rankingDateMs, type parseRanking } from '../adapters/ranking.ts';
+import { InputError } from '../adapters/public.ts';
+import { key, rankingDateNs, type parseRanking } from '../adapters/ranking.ts';
 import {
   CHECKS,
   ROLES,
@@ -85,8 +86,8 @@ function confidenceFor(result: Result | null): Confidence {
   return 'low';
 }
 
-function resultDate(result: Result): number {
-  return rankingDateMs(result.checkedAt);
+function resultDate(result: Result): bigint {
+  return rankingDateNs(result.checkedAt);
 }
 
 function assessRole(
@@ -95,7 +96,7 @@ function assessRole(
   evidence: Evidence | undefined,
   publicBlocked: boolean,
   aliasBlocked: boolean,
-  now: number,
+  nowNs: bigint,
 ): RoleAssessment {
   const blockers: string[] = [];
   const gaps: string[] = [];
@@ -111,7 +112,7 @@ function assessRole(
     if (price.kind === 'uncertain') blockers.push('price.uncertain-list-price');
     if (price.kind === 'conflict') blockers.push('price.conflicting-rates');
     if (price.kind === 'incomplete') gaps.push('price.request-rate-incomplete');
-    if (rankingDateMs(price.checkedAt) > now) blockers.push('price.checked-at-future');
+    if (rankingDateNs(price.checkedAt) > nowNs) blockers.push('price.checked-at-future');
   }
 
   if (evidence === undefined) {
@@ -131,23 +132,23 @@ function assessRole(
     if (evidence.effort === undefined) gaps.push('evidence.effort.missing');
     if (evidence.expiresAt === undefined) {
       gaps.push('evidence.expires-at.missing');
-    } else if (rankingDateMs(evidence.expiresAt) <= now) {
+    } else if (rankingDateNs(evidence.expiresAt) <= nowNs) {
       blockers.push('evidence.expired');
     }
 
     if (evidence.checkedAt === undefined) {
       gaps.push('evidence.checked-at.missing');
     } else {
-      const evidenceAt = rankingDateMs(evidence.checkedAt);
-      if (evidenceAt > now) blockers.push('evidence.checked-at-future');
-      if (price !== null && evidenceAt < rankingDateMs(price.checkedAt)) gaps.push('evidence.stale-before-price');
+      const evidenceAt = rankingDateNs(evidence.checkedAt);
+      if (evidenceAt > nowNs) blockers.push('evidence.checked-at-future');
+      if (price !== null && evidenceAt < rankingDateNs(price.checkedAt)) gaps.push('evidence.stale-before-price');
       if (result !== null && evidenceAt < resultDate(result)) gaps.push('evidence.stale-before-result');
     }
 
     if (result === null) {
       gaps.push(`role.${role}.result.missing`);
     } else {
-      if (resultDate(result) > now) blockers.push(`role.${role}.result-future`);
+      if (resultDate(result) > nowNs) blockers.push(`role.${role}.result-future`);
       if (result.passed === 0) blockers.push(`role.${role}.zero-passes`);
     }
   }
@@ -237,7 +238,14 @@ function summarize(rows: readonly RankRow[], roles: readonly Role[]): RankSummar
   return summary;
 }
 
-export function rank(data: RankingData, filters: Filters = {}, now = Date.now()): RankOutput {
+function toNowNs(now: number | bigint): bigint {
+  if (typeof now === 'bigint') return now;
+  if (!Number.isFinite(now)) throw new InputError();
+  return BigInt(Math.trunc(now)) * 1_000_000n;
+}
+
+export function rank(data: RankingData, filters: Filters = {}, now: number | bigint = Date.now()): RankOutput {
+  const nowNs = toNowNs(now);
   const roles: Role[] = filters.role === undefined ? [...ROLES] : [filters.role];
   const rows: RankRow[] = [];
 
@@ -255,7 +263,7 @@ export function rank(data: RankingData, filters: Filters = {}, now = Date.now())
 
     const assessments: RankRow['roles'] = {};
     for (const role of roles) {
-      assessments[role] = assessRole(role, price, evidence, publicBlocked, aliasBlocked, now);
+      assessments[role] = assessRole(role, price, evidence, publicBlocked, aliasBlocked, nowNs);
     }
 
     const row: RankRow = {
