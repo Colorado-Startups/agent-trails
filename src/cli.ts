@@ -24,7 +24,8 @@ import {
   type TeamWorkspacePreview,
   type WorkspacePreview,
 } from './sandbox.ts';
-import { parseTeamRoster } from './team.ts';
+import { parseTeamRoster, type Intent } from './team.ts';
+import { runTeamDriver, TeamRunError, type TeamRunResult } from './team-run.ts';
 import { TransactionError } from './transaction.ts';
 import { ROLES, type Catalog, type Group, type Listing, type Role, type Status } from './types.ts';
 
@@ -113,6 +114,8 @@ Usage:
   node src/cli.ts --pylon DIR --perks FILE [options]
   node src/cli.ts rank --demo
   node src/cli.ts rank --help
+  node src/cli.ts setup preview --help
+  node src/cli.ts team run --help
 
 Required outside demo:
   --pylon DIR       Directory containing pinned plans.json and logins.json
@@ -924,9 +927,228 @@ function loadDemo() {
   };
 }
 
-function run(args: readonly string[]): number {
+type TeamRunCliOptions = {
+  help: boolean;
+  json: boolean;
+  publicCleared: boolean;
+  desktop?: string;
+  workspace?: string;
+  roster?: string;
+  intent?: string;
+  prompt?: string;
+  testCmd?: string;
+  client?: string;
+  catalog?: string;
+  inventory?: string;
+  prices?: string;
+  evidence?: string;
+  acp?: string;
+  timeoutMs?: string;
+};
+
+const TEAM_RUN_BOOLEAN_FLAGS = new Set(['help', 'json', 'public-cleared']);
+const TEAM_RUN_STRING_FLAGS = new Set([
+  'desktop',
+  'workspace',
+  'roster',
+  'intent',
+  'prompt',
+  'test-cmd',
+  'client',
+  'catalog',
+  'inventory',
+  'prices',
+  'evidence',
+  'acp',
+  'timeout-ms',
+]);
+const TEAM_INTENTS: readonly Intent[] = ['simple', 'research', 'change'];
+
+function parseTeamRunCliArgs(args: readonly string[]): TeamRunCliOptions {
+  const options: TeamRunCliOptions = {
+    help: false,
+    json: false,
+    publicCleared: false,
+  };
+  const seen = new Set<string>();
+
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index];
+    if (!token.startsWith('--') || token === '--') usageFail();
+    const equals = token.indexOf('=');
+    const flag = token.slice(2, equals === -1 ? undefined : equals);
+    const inlineValue = equals === -1 ? undefined : token.slice(equals + 1);
+
+    if (TEAM_RUN_BOOLEAN_FLAGS.has(flag)) {
+      if (inlineValue !== undefined || seen.has(flag)) usageFail();
+      seen.add(flag);
+      if (flag === 'help') options.help = true;
+      if (flag === 'json') options.json = true;
+      if (flag === 'public-cleared') options.publicCleared = true;
+      continue;
+    }
+
+    if (!TEAM_RUN_STRING_FLAGS.has(flag) || seen.has(flag)) usageFail();
+    seen.add(flag);
+    let value: string;
+    if (inlineValue !== undefined) {
+      value = inlineValue;
+    } else {
+      index += 1;
+      if (index >= args.length) usageFail();
+      value = args[index];
+    }
+    if (value.length === 0 || value.startsWith('--')) usageFail();
+
+    if (flag === 'desktop') options.desktop = value;
+    if (flag === 'workspace') options.workspace = value;
+    if (flag === 'roster') options.roster = value;
+    if (flag === 'intent') options.intent = value;
+    if (flag === 'prompt') options.prompt = value;
+    if (flag === 'test-cmd') options.testCmd = value;
+    if (flag === 'client') options.client = value;
+    if (flag === 'catalog') options.catalog = value;
+    if (flag === 'inventory') options.inventory = value;
+    if (flag === 'prices') options.prices = value;
+    if (flag === 'evidence') options.evidence = value;
+    if (flag === 'acp') options.acp = value;
+    if (flag === 'timeout-ms') options.timeoutMs = value;
+  }
+  return options;
+}
+
+function teamRunHelpText(): string {
+  return `Agent Trails real-input Team run driver
+
+Usage:
+  node src/cli.ts team run --desktop GROUP --workspace DIR --roster FILE --intent simple|research|change --prompt TEXT [--test-cmd CMD] [--client opencode-desktop|devin-acp] [--timeout-ms N] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]
+
+Output:
+  --json            Emit aggregate JSON only (omits model IDs, provider names, families, pools, and paths)
+  --help            Show this help
+
+Behavior:
+  Starts a loopback createTeamGate(0), applies project-scoped opencode.json, runs fresh primary sessions per role on OpenCode 2.6.3 or 2.6.6, optionally executes a bounded zero-shell --test-cmd on change intent, aborts immediately on any nonzero or missing step cost, and rolls back in finally.`;
+}
+
+function parseTeamRunIntent(value: string | undefined): Intent {
+  if (value === undefined || !TEAM_INTENTS.includes(value as Intent)) usageFail('intent-invalid');
+  return value as Intent;
+}
+
+function parseTeamRunTimeout(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) usageFail('timeout-invalid');
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1_000 || parsed > 600_000) usageFail('timeout-invalid');
+  return parsed;
+}
+
+function renderTeamRunText(result: TeamRunResult): string {
+  const rows: string[][] = [
+    ['status', result.status],
+    ['reason', result.reason],
+    ['group', result.group],
+    ['client', result.client],
+    ['intent', result.intent],
+    ['trace', result.trace.join(' -> ') || '(none)'],
+    ['steps', String(result.steps)],
+    ['costZero', result.costZero ? 'yes' : 'no'],
+    ['testExecuted', result.testExecuted ? 'yes' : 'no'],
+    ['testPassed', result.testPassed === null ? '(none)' : result.testPassed ? 'yes' : 'no'],
+    ['gate.granted', String(result.gate.granted)],
+    ['gate.denied', String(result.gate.denied)],
+    ['gate.malformed', String(result.gate.malformed)],
+    ['rolledBack', result.rolledBack ? 'yes' : 'no'],
+  ];
+  return `Agent Trails Team run summary
+aggregate only | loopback gate | rollback on exit
+
+${renderTable(['Metric', 'Value'], rows)}
+
+Privacy note: real-input team run output is aggregate only and omits model identifiers, provider names, families, pools, prompts, commands, and paths.`;
+}
+
+async function runTeam(args: readonly string[]): Promise<number> {
+  try {
+    if (args[0] === '--help' && args.length === 1) {
+      console.log(teamRunHelpText());
+      return 0;
+    }
+    if (args[0] !== 'run') throw new UsageError();
+    const options = parseTeamRunCliArgs(args.slice(1));
+    if (options.help) {
+      if (args.length !== 2) throw new UsageError();
+      console.log(teamRunHelpText());
+      return 0;
+    }
+    const desktop = setupDesktop(options.desktop);
+    if (desktop === undefined) throw new UsageError();
+    const intent = parseTeamRunIntent(options.intent);
+    const client = setupClient(options.client);
+    const timeoutMs = parseTeamRunTimeout(options.timeoutMs);
+    if (options.testCmd !== undefined && intent !== 'change') usageFail('test-cmd-forbidden');
+    if (
+      options.workspace === undefined ||
+      options.roster === undefined ||
+      options.prompt === undefined ||
+      options.catalog === undefined ||
+      options.inventory === undefined ||
+      options.prices === undefined
+    ) {
+      throw new UsageError();
+    }
+
+    validateWorkspaceScope(options.workspace, true);
+    const inputs = {
+      catalog: readJson(options.catalog),
+      inventory: readJson(options.inventory),
+      prices: readJson(options.prices),
+      evidence: options.evidence === undefined ? undefined : readJson(options.evidence),
+      acp: options.acp === undefined ? undefined : readJson(options.acp),
+    };
+    const roster = parseTeamRoster(readJson(options.roster));
+    const profiles = projectProfiles(inputs, { publicCleared: options.publicCleared });
+    const result = await runTeamDriver({
+      workspace: options.workspace,
+      desktop,
+      client,
+      intent,
+      prompt: options.prompt,
+      testCmd: options.testCmd,
+      timeoutMs,
+      profiles,
+      inputs,
+      roster,
+      publicCleared: options.publicCleared,
+    });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(renderTeamRunText(result));
+    return result.status === 'done' && result.costZero && result.rolledBack ? 0 : 1;
+  } catch (error) {
+    if (error instanceof UsageError) {
+      console.error(error.detail === undefined
+        ? 'error: invalid arguments; run team run with --help for usage'
+        : `error: ${error.detail}`);
+      return 2;
+    }
+    if (error instanceof ReadError) {
+      console.error('error: input file could not be read; check that it exists and is readable');
+      return 1;
+    }
+    if (error instanceof SandboxError || error instanceof TransactionError || error instanceof TeamRunError) {
+      console.error(`error: ${error.message}`);
+      return 1;
+    }
+    console.error('error: invalid input; check the catalog, inventory, prices, evidence, observed snapshot, roster, and workspace');
+    return 1;
+  }
+}
+
+async function run(args: readonly string[]): Promise<number> {
   if (args[0] === 'rank') return runRank(args.slice(1));
   if (args[0] === 'setup') return runSetup(args.slice(1));
+  if (args[0] === 'team') return runTeam(args.slice(1));
   try {
     const options = parseCliArgs(args);
     if (options.help) {
@@ -977,4 +1199,4 @@ function run(args: readonly string[]): number {
   }
 }
 
-process.exitCode = run(process.argv.slice(2));
+process.exitCode = await run(process.argv.slice(2));
