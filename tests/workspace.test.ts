@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -15,7 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { CHECKS, type Group } from '../src/types.ts';
 
@@ -263,7 +264,7 @@ test('real-input workspace preview, apply, static verify, no-op reapply, and byt
       { action: 'websearch.use', resource: '*', effect: 'deny' },
     ]);
     assert.equal(installed.plugins[0]?.package, pluginDir);
-    assert.equal(installed.plugins[0]?.options.workspace, readlinkSafe(ws.path));
+    assert.equal(installed.plugins[0]?.options.workspace, realpathSync(ws.path));
     assert.equal(installed.plugins[0]?.options.client, 'opencode-desktop');
     assert.equal(installed.plugins[0]?.options.group, 'included-private');
     assert.deepEqual(
@@ -304,11 +305,6 @@ test('real-input workspace preview, apply, static verify, no-op reapply, and byt
     ws.cleanup();
   }
 });
-
-function readlinkSafe(p: string): string {
-  const res = spawnSync(process.execPath, ['-e', 'const fs=require("node:fs");console.log(fs.realpathSync(process.argv[1]))', p], { encoding: 'utf8' });
-  return res.stdout.trim();
-}
 
 test('workspace enforces blockers, public-clearance binding, and cross-group isolation', () => {
   const inputsDir = makeTempDir('agent-trails-ws-grp-in-');
@@ -387,60 +383,184 @@ test('workspace enforces blockers, public-clearance binding, and cross-group iso
   }
 });
 
-test('workspace rejects global OpenCode settings paths unless --allow-global-settings is explicitly passed', () => {
+test('workspace unconditionally rejects global OpenCode settings paths and symlinked parents', () => {
   const inputsDir = makeTempDir('agent-trails-ws-glob-in-');
   const xdg = makeTempDir('agent-trails-ws-xdg-', 0o700);
-  const globalDir = join(xdg.path, 'opencode');
-  const nestedDir = join(globalDir, 'profiles');
-  mkdirSync(nestedDir, { recursive: true });
-  chmodSync(globalDir, 0o755);
-  chmodSync(nestedDir, 0o700);
+  const fakeHome = makeTempDir('agent-trails-ws-home-', 0o700);
+  const symParent = makeTempDir('agent-trails-ws-symparent-', 0o700);
+  const xdgGlobal = join(xdg.path, 'opencode');
+  const xdgNested = join(xdgGlobal, 'profiles');
+  const homeTargets = [
+    join(fakeHome.path, '.config', 'opencode'),
+    join(fakeHome.path, '.opencode'),
+    join(fakeHome.path, 'Library', 'Application Support', 'opencode'),
+  ];
+  mkdirSync(xdgNested, { recursive: true });
+  chmodSync(xdgGlobal, 0o755);
+  chmodSync(xdgNested, 0o700);
+  for (const dir of homeTargets) {
+    mkdirSync(dir, { recursive: true });
+    chmodSync(dir, 0o700);
+  }
+  const linkedGlobal = join(symParent.path, 'via-link');
+  symlinkSync(xdgGlobal, linkedGlobal);
   try {
     const { flags } = writeFixtures(inputsDir.path, [
       ['included-private', 'alpha-vendor/model-one', 'medium'],
     ]);
-    const env = { XDG_CONFIG_HOME: xdg.path };
+    const env = { XDG_CONFIG_HOME: xdg.path, HOME: fakeHome.path };
 
-    for (const target of [globalDir, nestedDir]) {
-      const blocked = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', target, ...flags, '--json'], env);
-      assert.equal(blocked.status, 1);
-      assert.equal(blocked.stderr.trim(), 'error: sandbox global-settings-forbidden');
-      assertRedacted(blocked.stderr, [xdg.path, globalDir, nestedDir, inputsDir.path, 'alpha-vendor']);
+    const targets = [xdgGlobal, xdgNested, ...homeTargets, join(linkedGlobal, 'profiles')];
+    for (const mode of [0o755, 0o700]) {
+      chmodSync(xdgGlobal, mode);
+      for (const target of targets) {
+        const blocked = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', target, ...flags, '--json'], env);
+        assert.equal(blocked.status, 1, `expected block for ${target} mode=${mode.toString(8)}`);
+        assert.equal(blocked.stderr.trim(), 'error: sandbox global-settings-forbidden');
+        assertRedacted(blocked.stderr, [xdg.path, fakeHome.path, symParent.path, inputsDir.path, 'alpha-vendor']);
+      }
     }
 
-    const optInInsecure = cli([
-      'setup', 'preview', '--desktop', 'included-private', '--workspace', globalDir,
+    if (process.platform === 'darwin') {
+      const mixedCase = join(xdg.path, 'OpenCode');
+      const blockedMixed = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', mixedCase, ...flags, '--json'], env);
+      assert.equal(blockedMixed.status, 1);
+      assert.equal(blockedMixed.stderr.trim(), 'error: sandbox global-settings-forbidden');
+    }
+
+    const removedFlag = cli([
+      'setup', 'preview', '--desktop', 'included-private', '--workspace', xdgGlobal,
       '--allow-global-settings', ...flags, '--json',
     ], env);
-    assert.equal(optInInsecure.status, 1);
-    assert.equal(optInInsecure.stderr.trim(), 'error: sandbox invalid-workspace');
-
-    chmodSync(globalDir, 0o700);
-    const optInPreview = cli([
-      'setup', 'preview', '--desktop', 'included-private', '--workspace', globalDir,
-      '--allow-global-settings', ...flags, '--json',
-    ], env);
-    assert.equal(optInPreview.status, 0, optInPreview.stderr);
-    const digest = (JSON.parse(optInPreview.stdout) as { digest: string }).digest;
-
-    const optInApply = cli([
-      'setup', 'apply', '--desktop', 'included-private', '--workspace', globalDir,
-      '--allow-global-settings', '--digest', digest, ...flags, '--json',
-    ], env);
-    assert.equal(optInApply.status, 0, optInApply.stderr);
-
-    const optInRollback = cli([
-      'setup', 'rollback', '--desktop', 'included-private', '--workspace', globalDir,
-      '--allow-global-settings', '--digest', digest, '--json',
-    ], env);
-    assert.equal(optInRollback.status, 0, optInRollback.stderr);
-    assert.equal(existsSync(join(globalDir, 'opencode.json')), false);
-
-    const flagWithoutWs = cli(['setup', 'preview', '--demo', '--allow-global-settings'], env);
-    assert.equal(flagWithoutWs.status, 2);
+    assert.equal(removedFlag.status, 2);
   } finally {
     inputsDir.cleanup();
     xdg.cleanup();
+    fakeHome.cleanup();
+    symParent.cleanup();
+  }
+});
+
+type PluginEvent = {
+  kind: string;
+  agent: string;
+  model: { providerID: string; id: string; variant?: string };
+  headers: Record<string, string>;
+};
+
+type PluginContext = {
+  app: { version: string };
+  location: { directory: string };
+  options: Record<string, unknown>;
+  model: { transform: (edit: (editor: {
+    list: () => { providerID: string; id: string }[];
+    remove: (providerID: string, id: string) => void;
+  }) => void) => Promise<void> | void };
+  session: { hook: (name: string, handler: (event: PluginEvent) => void) => Promise<void> | void };
+};
+
+test('installed workspace plugin allows exact marked client scope and fails closed on unmarked or mismatched launches', async () => {
+  const inputsDir = makeTempDir('agent-trails-ws-plug-in-');
+  const ws = makeTempDir('agent-trails-ws-plug-out-');
+  const plugin = (await import(pathToFileURL(join(pluginDir, 'index.js')).href)).default as {
+    setup: (ctx: PluginContext) => Promise<void>;
+  };
+  const priorClient = process.env.AGENT_TRAILS_CLIENT;
+  try {
+    const { flags } = writeFixtures(inputsDir.path, [
+      ['included-private', 'alpha-vendor/model-one', 'medium'],
+      ['included-private', 'beta-vendor/model-two', 'default'],
+      ['free-private', 'delta-vendor/private-only', 'medium'],
+    ]);
+    const pRes = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', ws.path, ...flags, '--json']);
+    assert.equal(pRes.status, 0, pRes.stderr);
+    const digest = (JSON.parse(pRes.stdout) as { digest: string }).digest;
+    const aRes = cli(['setup', 'apply', '--desktop', 'included-private', '--workspace', ws.path, '--digest', digest, ...flags, '--json']);
+    assert.equal(aRes.status, 0, aRes.stderr);
+
+    const installed = JSON.parse(readFileSync(join(ws.path, 'opencode.json'), 'utf8')) as {
+      plugins: { options: Record<string, unknown> }[];
+    };
+    const options = installed.plugins[0]?.options;
+    assert.ok(options);
+
+    async function runPlugin(envClient: string | undefined, version: string, directory: string) {
+      if (envClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
+      else process.env.AGENT_TRAILS_CLIENT = envClient;
+      const catalog = [
+        { providerID: 'alpha-vendor', id: 'model-one' },
+        { providerID: 'beta-vendor', id: 'model-two' },
+        { providerID: 'delta-vendor', id: 'private-only' },
+        { providerID: 'other-vendor', id: 'x' },
+      ];
+      const removed: string[] = [];
+      const hooks = new Map<string, (event: PluginEvent) => void>();
+      await plugin.setup({
+        app: { version },
+        location: { directory },
+        options,
+        model: {
+          transform(edit) {
+            edit({
+              list: () => catalog,
+              remove: (providerID, id) => { removed.push(`${providerID}/${id}`); },
+            });
+          },
+        },
+        session: {
+          hook(name, handler) { hooks.set(name, handler); },
+        },
+      });
+      const handler = hooks.get('model.request');
+      assert.ok(handler);
+      return { removed, handler };
+    }
+
+    const ok = await runPlugin('opencode-desktop', '2.6.3', realpathSync(ws.path));
+    assert.deepEqual(ok.removed, ['delta-vendor/private-only', 'other-vendor/x']);
+    const allowedBuild: PluginEvent = {
+      kind: 'primary',
+      agent: 'build',
+      model: { providerID: 'alpha-vendor', id: 'model-one', variant: 'medium' },
+      headers: {},
+    };
+    ok.handler(allowedBuild);
+    assert.equal(allowedBuild.headers['x-agent-trails-kind'], 'primary');
+    assert.equal(allowedBuild.headers['x-agent-trails-agent'], 'build');
+
+    const allowedPlan: PluginEvent = {
+      kind: 'primary',
+      agent: 'plan',
+      model: { providerID: 'beta-vendor', id: 'model-two' },
+      headers: {},
+    };
+    ok.handler(allowedPlan);
+    assert.equal(allowedPlan.headers['x-agent-trails-agent'], 'plan');
+
+    assert.throws(() => ok.handler({ ...allowedBuild, kind: 'title', headers: {} }), /Blocked by ACP profile: title/);
+    assert.throws(() => ok.handler({ ...allowedBuild, kind: 'subagent', headers: {} }), /Blocked by ACP profile/);
+    assert.throws(() => ok.handler({ ...allowedBuild, model: { providerID: 'alpha-vendor', id: 'model-one', variant: 'high' }, headers: {} }), /Blocked by ACP profile/);
+    assert.throws(() => ok.handler({ ...allowedBuild, model: { providerID: 'delta-vendor', id: 'private-only', variant: 'medium' }, headers: {} }), /Blocked by ACP profile/);
+
+    for (const [envClient, version, directory] of [
+      [undefined, '2.6.3', realpathSync(ws.path)],
+      ['opencode-desktop', '2.6.3', inputsDir.path],
+      ['opencode-desktop', '2.6.4', realpathSync(ws.path)],
+    ] as const) {
+      const closed = await runPlugin(envClient, version, directory);
+      assert.deepEqual(closed.removed, [
+        'alpha-vendor/model-one',
+        'beta-vendor/model-two',
+        'delta-vendor/private-only',
+        'other-vendor/x',
+      ]);
+      assert.throws(() => closed.handler({ ...allowedBuild, headers: {} }), /Blocked by ACP profile/);
+    }
+  } finally {
+    if (priorClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
+    else process.env.AGENT_TRAILS_CLIENT = priorClient;
+    inputsDir.cleanup();
+    ws.cleanup();
   }
 });
 

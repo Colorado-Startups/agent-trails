@@ -14,6 +14,7 @@ import {
   rollbackSandbox,
   rollbackWorkspace,
   SandboxError,
+  validateWorkspaceScope,
   type SandboxApplyResult,
   type SandboxRollbackResult,
   type WorkspacePreview,
@@ -348,7 +349,6 @@ type SetupCliOptions = {
   demo: boolean;
   publicCleared: boolean;
   full: boolean;
-  allowGlobalSettings: boolean;
   catalog?: string;
   inventory?: string;
   prices?: string;
@@ -361,7 +361,7 @@ type SetupCliOptions = {
   desktop?: string;
 };
 
-const SETUP_BOOLEAN_FLAGS = new Set(['help', 'json', 'demo', 'public-cleared', 'full', 'allow-global-settings']);
+const SETUP_BOOLEAN_FLAGS = new Set(['help', 'json', 'demo', 'public-cleared', 'full']);
 const SETUP_STRING_FLAGS = new Set(['catalog', 'inventory', 'prices', 'evidence', 'acp', 'sandbox', 'workspace', 'port', 'digest', 'desktop']);
 
 function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
@@ -371,7 +371,6 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
     demo: false,
     publicCleared: false,
     full: false,
-    allowGlobalSettings: false,
   };
   const seen = new Set<string>();
 
@@ -390,7 +389,6 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
       if (flag === 'demo') options.demo = true;
       if (flag === 'public-cleared') options.publicCleared = true;
       if (flag === 'full') options.full = true;
-      if (flag === 'allow-global-settings') options.allowGlobalSettings = true;
       continue;
     }
 
@@ -428,16 +426,17 @@ Usage:
   node src/cli.ts setup preview|apply|rollback --demo --public-cleared --sandbox DIR --port N [--json] [--digest HEX]
   node src/cli.ts setup preview|apply|rollback --desktop GROUP --demo --sandbox DIR --port N [--digest HEX] [--public-cleared] [--full] [--json]
   node src/cli.ts setup preview --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
-  node src/cli.ts setup preview --desktop GROUP --workspace DIR --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--allow-global-settings] [--json]
-  node src/cli.ts setup apply --desktop GROUP --workspace DIR --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--allow-global-settings] [--json]
-  node src/cli.ts setup rollback --desktop GROUP --workspace DIR --digest HEX [--allow-global-settings] [--json]
+  node src/cli.ts setup preview --desktop GROUP --workspace DIR --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
+  node src/cli.ts setup apply --desktop GROUP --workspace DIR --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
+  node src/cli.ts setup rollback --desktop GROUP --workspace DIR --digest HEX [--json]
 
 Output:
   --json            Emit JSON. Real-input output remains aggregate and redacts model identifiers
   --help            Show this help
 
 Desktop GROUP is one of free-private, free-public, or included-private.
-Real-input --workspace output is aggregate-only and rejects real OpenCode global settings paths unless --allow-global-settings is passed.
+Real-input --workspace is project-scoped only (global OpenCode settings directories are always rejected) and aggregate-only.
+Activation is fail-closed: launch OpenCode 2.6.3 with AGENT_TRAILS_CLIENT=opencode-desktop or all models are removed and requests blocked.
 
 The preview is offline. It never writes provider configuration, verifies access, activates a model, or treats observation as entitlement.`;
 }
@@ -570,6 +569,7 @@ offline static verification only | aggregate only | no protocol run
 
 ${renderTable(['Metric', 'Value'], rows)}
 
+Activation: launch OpenCode 2.6.3 with AGENT_TRAILS_CLIENT=opencode-desktop; unmarked launches fail closed (all models removed).
 Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, and paths.`;
 }
 
@@ -588,7 +588,6 @@ function runSetup(args: readonly string[]): number {
     const hasFileInput = fileValues.some((value) => value !== undefined);
     const hasSandbox = options.sandbox !== undefined || options.port !== undefined;
     const hasWorkspace = options.workspace !== undefined;
-    if (options.allowGlobalSettings && !hasWorkspace) throw new UsageError();
     if (hasWorkspace) {
       if (options.demo || hasSandbox) throw new UsageError();
       const desktop = setupDesktop(options.desktop);
@@ -597,7 +596,7 @@ function runSetup(args: readonly string[]): number {
       const digest = action === 'preview' ? undefined : validDigestArgument(options.digest);
       if (action === 'rollback') {
         if (hasFileInput || options.publicCleared || options.full) throw new UsageError();
-        const result = rollbackWorkspace(options.workspace ?? '', desktop, digest ?? '', options.allowGlobalSettings);
+        const result = rollbackWorkspace(options.workspace ?? '', desktop, digest ?? '');
         if (options.json) console.log(JSON.stringify(result, null, 2));
         else console.log(renderWorkspaceText(action, result, desktop));
         return 0;
@@ -605,6 +604,7 @@ function runSetup(args: readonly string[]): number {
       if (options.catalog === undefined || options.inventory === undefined || options.prices === undefined) {
         throw new UsageError();
       }
+      validateWorkspaceScope(options.workspace ?? '', true);
       const inputs = {
         catalog: readJson(options.catalog),
         inventory: readJson(options.inventory),
@@ -623,7 +623,6 @@ function runSetup(args: readonly string[]): number {
         inputs,
         full: options.full,
         publicCleared: options.publicCleared,
-        allowGlobalSettings: options.allowGlobalSettings,
       };
       const result = action === 'apply'
         ? applyWorkspace({ ...workspaceInput, digest: digest ?? '' })

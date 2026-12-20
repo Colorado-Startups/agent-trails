@@ -46,10 +46,6 @@ export type WorkspacePreview = {
   blockers: string[];
   changes: WorkspaceChange[];
 };
-export type WorkspaceScopeOptions = {
-  checkOverrides?: boolean;
-  allowGlobalSettings?: boolean;
-};
 export type WorkspaceInput = {
   workspace: string;
   desktop: Group;
@@ -57,7 +53,6 @@ export type WorkspaceInput = {
   inputs: unknown;
   full: boolean;
   publicCleared: boolean;
-  allowGlobalSettings?: boolean;
 };
 
 const PLUGIN_DIGEST = 'c80e3eabdd7d47a9927052fc1b96c5e08bcbf7046403b2897fdd5fa783f7d097';
@@ -561,8 +556,8 @@ function resolvePathDeep(targetPath: string): string {
 }
 
 function isSameOrChild(target: string, base: string): boolean {
-  const normTarget = process.platform === 'darwin' ? target.toLowerCase() : target;
-  const normBase = process.platform === 'darwin' ? base.toLowerCase() : base;
+  const normTarget = process.platform === 'darwin' ? target.normalize('NFC').toLowerCase() : target.normalize('NFC');
+  const normBase = process.platform === 'darwin' ? base.normalize('NFC').toLowerCase() : base.normalize('NFC');
   return normTarget === normBase || normTarget.startsWith(`${normBase}${sep}`);
 }
 
@@ -599,7 +594,7 @@ function isGlobalSettingsPath(canonical: string): boolean {
   return globalSettingsDirs().some((dir) => isSameOrChild(canonical, dir));
 }
 
-export function validateWorkspaceScope(workspace: string, options: WorkspaceScopeOptions = {}): string {
+export function validateWorkspaceScope(workspace: string, checkOverrides = true): string {
   if (typeof workspace !== 'string' || workspace.length === 0 || workspace.includes('\0')) fail('invalid-workspace');
   let direct;
   try {
@@ -621,7 +616,7 @@ export function validateWorkspaceScope(workspace: string, options: WorkspaceScop
     fail('invalid-workspace');
   }
   if (stat.isSymbolicLink() || !stat.isDirectory()) fail('invalid-workspace');
-  if (options.allowGlobalSettings !== true && isGlobalSettingsPath(canonical)) fail('global-settings-forbidden');
+  if (isGlobalSettingsPath(canonical)) fail('global-settings-forbidden');
   if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) fail('invalid-workspace');
   if ((stat.mode & 0o077) !== 0) fail('invalid-workspace');
   if (parse(canonical).root === canonical) fail('invalid-workspace');
@@ -635,7 +630,7 @@ export function validateWorkspaceScope(workspace: string, options: WorkspaceScop
     }
     if (canonical === home || canonical === realHome) fail('invalid-workspace');
   }
-  if (options.checkOverrides !== false) {
+  if (checkOverrides) {
     rejectOverrides(canonical, false);
     rejectDesktopEnvironment();
   }
@@ -711,8 +706,8 @@ function renderWorkspace(
   };
 }
 
-function verifyWorkspaceInstalled(workspace: string, rendered: Rendered, allowGlobalSettings: boolean): void {
-  validateWorkspaceScope(workspace, { checkOverrides: true, allowGlobalSettings });
+function verifyWorkspaceInstalled(workspace: string, rendered: Rendered): void {
+  validateWorkspaceScope(workspace, true);
   verifyPlugin();
   let bytes: string;
   try {
@@ -730,8 +725,7 @@ function prepareWorkspace(input: WorkspaceInput): {
   rendered: Rendered;
 } {
   verifyPlugin();
-  const allowGlobalSettings = input.allowGlobalSettings === true;
-  const canonical = validateWorkspaceScope(input.workspace, { checkOverrides: true, allowGlobalSettings });
+  const canonical = validateWorkspaceScope(input.workspace, true);
   const { profile, providers } = validateWorkspaceProfile(input.profiles, input.desktop);
   const rendered = renderWorkspace(canonical, profile, providers, input.inputs, input.full, input.publicCleared);
   return { canonical, profile, providers, rendered };
@@ -762,26 +756,20 @@ export function previewWorkspace(input: WorkspaceInput): WorkspacePreview {
 
 export function applyWorkspace(input: WorkspaceInput & { digest: string }): SandboxApplyResult {
   const { canonical, rendered } = prepareWorkspace(input);
-  const allowGlobalSettings = input.allowGlobalSettings === true;
   const undo = desktopTransaction.apply(
     canonical,
     rendered.documents as Record<'desktop', string>,
     rendered.binding,
     input.digest,
     () => {
-      verifyWorkspaceInstalled(canonical, rendered, allowGlobalSettings);
+      verifyWorkspaceInstalled(canonical, rendered);
     },
   );
   return { digest: undo, verified: true };
 }
 
-export function rollbackWorkspace(
-  workspace: string,
-  desktop: Group,
-  digest: string,
-  allowGlobalSettings = false,
-): SandboxRollbackResult {
-  const canonical = validateWorkspaceScope(workspace, { checkOverrides: false, allowGlobalSettings });
+export function rollbackWorkspace(workspace: string, desktop: Group, digest: string): SandboxRollbackResult {
+  const canonical = validateWorkspaceScope(workspace, false);
   desktopTransaction.rollback(canonical, digest, desktopGuard(desktop));
   return { restored: true };
 }
