@@ -590,8 +590,36 @@ function globalSettingsDirs(): string[] {
   return [...dirs];
 }
 
+function ancestorIds(canonical: string): Set<string> {
+  const ids = new Set<string>();
+  let current = canonical;
+  for (;;) {
+    try {
+      const info = lstatSync(current, { bigint: true });
+      ids.add(`${info.dev}:${info.ino}`);
+    } catch {
+      // Stop climbing if an ancestor cannot be stated.
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return ids;
+}
+
 function isGlobalSettingsPath(canonical: string): boolean {
-  return globalSettingsDirs().some((dir) => isSameOrChild(canonical, dir));
+  const dirs = globalSettingsDirs();
+  if (dirs.some((dir) => isSameOrChild(canonical, dir))) return true;
+  const workspaceAncestors = ancestorIds(canonical);
+  for (const dir of dirs) {
+    try {
+      const info = lstatSync(dir, { bigint: true });
+      if (workspaceAncestors.has(`${info.dev}:${info.ino}`)) return true;
+    } catch {
+      // Global settings directory may not exist yet.
+    }
+  }
+  return false;
 }
 
 export function validateWorkspaceScope(workspace: string, checkOverrides = true): string {
