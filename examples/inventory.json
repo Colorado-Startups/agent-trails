@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "groups": {
+    "free-private": ["example-vendor/example-model"],
+    "free-public": ["example-vendor/public/model:2.0"],
+    "included-private": ["example-vendor/included-model:3.0"]
+  }
+}

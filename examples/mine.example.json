@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "plans": [
+    {
+      "id": "example-plan",
+      "have": true,
+      "status": "use"
+    },
+    {
+      "id": "unused-plan",
+      "have": true,
+      "status": "hold"
+    },
+    {
+      "id": "not-held-plan",
+      "have": false,
+      "status": "use"
+    }
+  ]
+}

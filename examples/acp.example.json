@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "groups": {
+    "free-private": [
+      {
+        "id": "example-vendor/example-model",
+        "name": "Example Vendor / Example Model",
+        "efforts": ["low", "medium", "high"]
+      }
+    ],
+    "free-public": [
+      {
+        "id": "example-vendor/public/model:2.0",
+        "name": "Example Vendor / Public Model",
+        "efforts": ["low", "medium", "high"]
+      }
+    ],
+    "included-private": [
+      {
+        "id": "example-vendor/included-model:3.0",
+        "name": "Example Vendor / Included Model",
+        "efforts": ["low", "medium", "high"]
+      }
+    ]
+  }
+}

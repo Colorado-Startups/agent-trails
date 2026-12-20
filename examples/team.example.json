@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "workers": [
+    {
+      "agent": "team",
+      "group": "free-private",
+      "id": "example-vendor/team/lead-a",
+      "version": "synthetic-lead-v1",
+      "effort": "medium",
+      "family": "family-alpha",
+      "pool": "pool-lead",
+      "trials": { "lead": { "passed": 9, "total": 10 } }
+    },
+    {
+      "agent": "research",
+      "group": "free-private",
+      "id": "example-vendor/team/research-a",
+      "version": "synthetic-research-v1",
+      "effort": "medium",
+      "family": "family-beta",
+      "pool": "pool-lead",
+      "trials": { "lead": { "passed": 8, "total": 10 } }
+    },
+    {
+      "agent": "research",
+      "group": "free-private",
+      "id": "example-vendor/team/research-b",
+      "version": "synthetic-research-alt-v1",
+      "effort": "medium",
+      "family": "family-beta-alt",
+      "pool": "pool-lead-alt",
+      "trials": { "lead": { "passed": 7, "total": 10 } }
+    },
+    {
+      "agent": "research",
+      "group": "free-private",
+      "id": "example-vendor/team/research-c",
+      "version": "synthetic-research-extra-v1",
+      "effort": "medium",
+      "family": "family-beta-extra",
+      "pool": "pool-lead-extra",
+      "trials": { "lead": { "passed": 6, "total": 10 } }
+    },
+    {
+      "agent": "writer",
+      "group": "free-private",
+      "id": "example-vendor/team/writer-a",
+      "version": "synthetic-writer-v1",
+      "effort": "medium",
+      "family": "family-gamma",
+      "pool": "pool-coder",
+      "trials": { "coder": { "passed": 9, "total": 10 } }
+    },
+    {
+      "agent": "writer",
+      "group": "free-private",
+      "id": "example-vendor/team/writer-b",
+      "version": "synthetic-writer-alt-v1",
+      "effort": "medium",
+      "family": "family-gamma-alt",
+      "pool": "pool-coder-alt",
+      "trials": { "coder": { "passed": 8, "total": 10 } }
+    },
+    {
+      "agent": "reviewer",
+      "group": "free-private",
+      "id": "example-vendor/team/reviewer-a",
+      "version": "synthetic-reviewer-v1",
+      "effort": "medium",
+      "family": "family-delta",
+      "pool": "pool-review",
+      "trials": { "reviewer": { "passed": 9, "total": 10 } }
+    },
+    {
+      "agent": "reviewer",
+      "group": "free-private",
+      "id": "example-vendor/team/reviewer-b",
+      "version": "synthetic-reviewer-alt-v1",
+      "effort": "medium",
+      "family": "family-epsilon",
+      "pool": "pool-review-alt",
+      "trials": { "reviewer": { "passed": 8, "total": 10 } }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: SoulCraft-Org/bastion/.github/workflows/ci-standard.yml@feedd40e028a73d4eca485d455bdd20b8fa21a5a # v7.2.0 with Bastion caller fix
+    with:
+      node-version: '24'
+      standard: |
+        npm ci --ignore-scripts --no-audit --no-fund
+        npm run typecheck
+        npm test
+        npm run demo
+        npm run rank:demo
+        node src/cli.ts setup preview --demo --public-cleared --json

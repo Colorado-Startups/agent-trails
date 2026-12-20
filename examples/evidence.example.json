@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "group": "free-private",
+      "id": "example-vendor/example-model",
+      "version": "synthetic-v1",
+      "effort": "medium",
+      "source": "https://example.com/evidence/private",
+      "checkedAt": "2026-01-10T00:00:00Z",
+      "expiresAt": "2099-01-01T00:00:00Z",
+      "checks": {
+        "entitlement": true,
+        "costCoverage": true,
+        "hardStop": true,
+        "region": true,
+        "retention": true,
+        "training": true,
+        "tools": true,
+        "context": true
+      },
+      "roles": {
+        "lead": {
+          "kind": "coding-agent",
+          "passed": 8,
+          "total": 10,
+          "source": "https://example.com/results/private-lead",
+          "checkedAt": "2026-01-09T12:00:00Z"
+        },
+        "coder": {
+          "kind": "role",
+          "passed": 9,
+          "total": 10,
+          "source": "https://example.com/results/private-coder",
+          "checkedAt": "2026-01-09T12:00:00Z"
+        },
+        "reviewer": {
+          "kind": "synthetic",
+          "passed": 7,
+          "total": 10,
+          "source": "https://example.com/results/private-reviewer",
+          "checkedAt": "2026-01-09T12:00:00Z"
+        }
+      }
+    },
+    {
+      "group": "free-public",
+      "id": "example-vendor/public/model:2.0",
+      "version": "synthetic-v1",
+      "effort": "high",
+      "source": "https://example.com/evidence/public",
+      "checkedAt": "2026-01-10T00:00:00Z",
+      "expiresAt": "2099-01-01T00:00:00Z",
+      "checks": {
+        "entitlement": true,
+        "costCoverage": true,
+        "hardStop": true,
+        "region": true,
+        "retention": false,
+        "training": true,
+        "tools": true,
+        "context": true
+      },
+      "roles": {
+        "coder": {
+          "kind": "coding-agent",
+          "passed": 10,
+          "total": 10,
+          "source": "https://example.com/results/public-coder",
+          "checkedAt": "2026-01-09T12:00:00Z"
+        }
+      }
+    },
+    {
+      "group": "included-private",
+      "id": "example-vendor/included-model:3.0",
+      "version": "synthetic-v1",
+      "source": "https://example.com/evidence/included",
+      "checkedAt": "2026-01-10T00:00:00Z",
+      "expiresAt": "2099-01-01T00:00:00Z",
+      "checks": {
+        "entitlement": true,
+        "costCoverage": true,
+        "hardStop": true,
+        "region": true,
+        "retention": true,
+        "training": true,
+        "tools": true,
+        "context": true
+      },
+      "roles": {}
+    }
+  ]
+}
