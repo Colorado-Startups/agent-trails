@@ -6,12 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { INVENTORY_GROUPS, validInventoryId } from '../adapters/public.ts';
 import { projectProfiles, type Profile, type ProjectionInputs } from './setup.ts';
 import {
+  acpGroupTransactions,
+  acpProfilesTransaction,
   apply as applyTransaction,
   desktopTransaction,
   preview as previewTransaction,
   rollback as rollbackTransaction,
   TransactionError,
   type Documents,
+  type Review,
 } from './transaction.ts';
 import { createTeam, teamInputs, type Agent, type Worker } from './team.ts';
 import type { Group } from './types.ts';
@@ -76,6 +79,39 @@ export type TeamWorkspaceInput = {
   roster: Worker[];
   publicCleared: boolean;
 };
+
+export type AcpProfileGroupSummary = {
+  group: Group;
+  choices: number;
+  providers: number;
+  hasDefault: boolean;
+  blockers: string[];
+};
+export type AcpProfilesPreview = {
+  mode: 'aggregate';
+  client: 'devin-acp';
+  digest: string;
+  groups: AcpProfileGroupSummary[];
+  totals: {
+    groups: number;
+    choices: number;
+    providers: number;
+    defaults: number;
+    blocked: number;
+  };
+  changes: WorkspaceChange[];
+};
+export type AcpProfilesInput = {
+  acpDir: string;
+  workspace: string;
+  group?: Group;
+  profiles: Profile[];
+  inputs: unknown;
+  full: boolean;
+  publicCleared: boolean;
+};
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
 const PLUGIN_DIGEST = '52786804b929cc5d8c6c5af03ec16f730f19a93d4da1579c2a7cf572d6a89416';
 const EXAMPLE_PROVIDER = 'example-vendor';
@@ -616,8 +652,32 @@ function ancestorIds(canonical: string): Set<string> {
   return ids;
 }
 
-function isGlobalSettingsPath(canonical: string): boolean {
-  const dirs = globalSettingsDirs();
+function devinGlobalDirs(): string[] {
+  const home = homedir();
+  if (home.length === 0) return [];
+  let realHome = home;
+  try {
+    realHome = realpathSync(home);
+  } catch {
+    realHome = home;
+  }
+  const roots = realHome !== home ? [home, realHome] : [home];
+  const candidates: string[] = [];
+  for (const base of roots) {
+    candidates.push(join(base, '.windsurf'));
+    candidates.push(join(base, '.devin'));
+    candidates.push(join(base, 'Library', 'Application Support', 'Devin'));
+    candidates.push(join(base, 'Library', 'Application Support', 'Windsurf'));
+  }
+  const dirs = new Set<string>();
+  for (const candidate of candidates) {
+    dirs.add(resolve(candidate));
+    dirs.add(resolvePathDeep(candidate));
+  }
+  return [...dirs];
+}
+
+function isGlobalPathIn(canonical: string, dirs: readonly string[]): boolean {
   if (dirs.some((dir) => isSameOrChild(canonical, dir))) return true;
   const workspaceAncestors = ancestorIds(canonical);
   for (const dir of dirs) {
@@ -631,18 +691,43 @@ function isGlobalSettingsPath(canonical: string): boolean {
   return false;
 }
 
+function isGlobalSettingsPath(canonical: string): boolean {
+  return isGlobalPathIn(canonical, globalSettingsDirs());
+}
+
+function isUnsafeAcpGlobalPath(canonical: string): boolean {
+  return isGlobalPathIn(canonical, [...globalSettingsDirs(), ...devinGlobalDirs()]);
+}
+
+function stripTrailingDirSyntax(targetPath: string): string {
+  let trimmed = targetPath;
+  while (trimmed.length > 1) {
+    if (trimmed.endsWith(sep)) {
+      trimmed = trimmed.slice(0, -sep.length);
+      continue;
+    }
+    if (trimmed.endsWith(`${sep}.`)) {
+      trimmed = trimmed.slice(0, -(sep.length + 1));
+      continue;
+    }
+    break;
+  }
+  return trimmed.length === 0 ? sep : trimmed;
+}
+
 export function validateWorkspaceScope(workspace: string, checkOverrides = true): string {
   if (typeof workspace !== 'string' || workspace.length === 0 || workspace.includes('\0')) fail('invalid-workspace');
+  const trimmed = stripTrailingDirSyntax(workspace);
   let direct;
   try {
-    direct = lstatSync(workspace);
+    direct = lstatSync(trimmed);
   } catch {
     fail('invalid-workspace');
   }
   if (direct.isSymbolicLink() || !direct.isDirectory()) fail('invalid-workspace');
   let canonical: string;
   try {
-    canonical = realpathSync(workspace);
+    canonical = realpathSync(trimmed);
   } catch {
     fail('invalid-workspace');
   }
@@ -983,5 +1068,364 @@ export function rollbackTeamWorkspace(
   if (!INVENTORY_GROUPS.includes(desktop)) fail('invalid-profiles');
   const canonical = validateWorkspaceScope(workspace, false);
   desktopTransaction.rollback(canonical, digest, teamWorkspaceGuard(desktop, client));
+  return { restored: true };
+}
+
+export function validateAcpDirScope(acpDir: string, checkOverrides = true): string {
+  if (typeof acpDir !== 'string' || acpDir.length === 0 || CONTROL_CHARS.test(acpDir)) fail('invalid-acp-dir');
+  const trimmed = stripTrailingDirSyntax(acpDir);
+  let direct;
+  try {
+    direct = lstatSync(trimmed);
+  } catch {
+    fail('invalid-acp-dir');
+  }
+  if (direct.isSymbolicLink() || !direct.isDirectory()) fail('invalid-acp-dir');
+  let canonical: string;
+  try {
+    canonical = realpathSync(trimmed);
+  } catch {
+    fail('invalid-acp-dir');
+  }
+  let stat;
+  try {
+    stat = lstatSync(canonical);
+  } catch {
+    fail('invalid-acp-dir');
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) fail('invalid-acp-dir');
+  if (isUnsafeAcpGlobalPath(canonical)) fail('global-settings-forbidden');
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) fail('invalid-acp-dir');
+  if ((stat.mode & 0o077) !== 0) fail('invalid-acp-dir');
+  if (parse(canonical).root === canonical) fail('invalid-acp-dir');
+  const home = homedir();
+  if (home.length > 0) {
+    let realHome = home;
+    try {
+      realHome = realpathSync(home);
+    } catch {
+      realHome = home;
+    }
+    if (canonical === home || canonical === realHome) fail('invalid-acp-dir');
+  }
+  if (checkOverrides) {
+    rejectOverrides(canonical, true);
+    rejectDesktopEnvironment();
+  }
+  return canonical;
+}
+
+export function validateAcpWorkspaceScope(workspace: string, checkOverrides = true): string {
+  if (typeof workspace !== 'string' || workspace.length === 0 || CONTROL_CHARS.test(workspace)) fail('invalid-workspace');
+  const canonical = validateWorkspaceScope(workspace, false);
+  if (isUnsafeAcpGlobalPath(canonical)) fail('global-settings-forbidden');
+  if (checkOverrides) {
+    rejectOverrides(canonical, true);
+    rejectDesktopEnvironment();
+  }
+  return canonical;
+}
+
+function validateAcpProfiles(
+  profiles: readonly Profile[],
+  group?: Group,
+): { groups: Group[]; entries: { profile: Profile; providers: string[] }[]; distinctProviders: number } {
+  if (group !== undefined && !INVENTORY_GROUPS.includes(group)) fail('invalid-profiles');
+  const targetGroups: Group[] = group === undefined ? [...INVENTORY_GROUPS] : [group];
+  const entries: { profile: Profile; providers: string[] }[] = [];
+  const allProviders = new Set<string>();
+  for (const targetGroup of targetGroups) {
+    const validated = validateWorkspaceProfile(profiles, targetGroup);
+    const seenIds = new Set<string>();
+    for (const choice of validated.profile.choices) {
+      if (seenIds.has(choice.id)) fail('invalid-profiles');
+      seenIds.add(choice.id);
+      if (
+        choice.effort.trim().length === 0 ||
+        CONTROL_CHARS.test(choice.effort) ||
+        CONTROL_CHARS.test(choice.label) ||
+        CONTROL_CHARS.test(choice.version)
+      ) {
+        fail('invalid-profiles');
+      }
+    }
+    for (const provider of validated.providers) allProviders.add(provider);
+    entries.push(validated);
+  }
+  return { groups: targetGroups, entries, distinctProviders: allProviders.size };
+}
+
+function renderAcpProfiles(
+  workspace: string,
+  entries: readonly { profile: Profile; providers: readonly string[] }[],
+  inputs: unknown,
+  full: boolean,
+  publicCleared: boolean,
+): Rendered {
+  const documents: Record<string, string> = {};
+  const configs: Record<string, unknown> = {};
+  const shared = ['shell', 'subagent', 'external_directory'].map(deny);
+  for (const { profile, providers } of entries) {
+    const policies = [
+      deny('provider.use'),
+      ...providers.map((provider) => ({ action: 'provider.use', resource: provider, effect: 'allow' })),
+      deny('mcp.use'),
+      deny('websearch.use'),
+    ];
+    const config = {
+      update: 'disable',
+      model: profile.defaultId,
+      default_agent: 'build',
+      policies,
+      agents: {
+        build: { permissions: shared },
+        plan: { permissions: [...shared, deny('edit')] },
+      },
+      plugins: [{
+        package: plugin,
+        options: {
+          workspace,
+          choices: profile.choices,
+          client: 'devin-acp',
+          group: profile.group,
+        },
+      }],
+    };
+    configs[profile.group] = config;
+    documents[profile.group] = `${JSON.stringify(config, null, 2)}\n`;
+  }
+  const workspaceHash = createHash('sha256').update(workspace).digest('hex');
+  return {
+    documents,
+    binding: JSON.stringify([
+      'acp-profiles',
+      entries.map((entry) => entry.profile.group),
+      workspaceHash,
+      inputs,
+      full,
+      publicCleared,
+      PLUGIN_DIGEST,
+      'devin-acp',
+    ]),
+    configs,
+  };
+}
+
+function verifyAcpInstalled(
+  acpDir: string,
+  workspace: string,
+  groups: readonly Group[],
+  rendered: Rendered,
+): void {
+  validateAcpDirScope(acpDir, true);
+  validateAcpWorkspaceScope(workspace, true);
+  verifyPlugin();
+  for (const group of groups) {
+    const target = join(acpDir, `acp-${group}.json`);
+    let stat;
+    try {
+      stat = lstatSync(target);
+    } catch {
+      fail('static-verification');
+    }
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600) {
+      fail('static-verification');
+    }
+    let bytes: string;
+    try {
+      bytes = readFileSync(target, 'utf8');
+    } catch {
+      fail('static-verification');
+    }
+    if (bytes !== rendered.documents[group]) fail('static-verification');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(bytes) as unknown;
+    } catch {
+      fail('static-verification');
+    }
+    if (
+      !isRecord(parsed) ||
+      parsed.providers !== undefined ||
+      JSON.stringify(parsed) !== JSON.stringify(rendered.configs[group])
+    ) {
+      fail('static-verification');
+    }
+  }
+}
+
+function acpGuard<K extends Group>(expectedGroups: readonly K[]): (documents: Record<K, string>) => void {
+  return (documents) => {
+    for (const group of expectedGroups) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(documents[group]) as unknown;
+      } catch {
+        throw new TransactionError('receipt-invalid');
+      }
+      if (!isRecord(parsed) || parsed.providers !== undefined || !Array.isArray(parsed.plugins)) {
+        throw new TransactionError('receipt-invalid');
+      }
+      const first: unknown = parsed.plugins[0];
+      if (!isRecord(first) || !isRecord(first.options)) throw new TransactionError('receipt-invalid');
+      if (first.options.client !== 'devin-acp') throw new TransactionError('group-mismatch');
+      if (first.options.group !== group) throw new TransactionError('group-mismatch');
+      if (first.options.teamPort !== undefined) throw new TransactionError('group-mismatch');
+    }
+  };
+}
+
+function acpPreviewTx(acpDir: string, rendered: Rendered, group?: Group): Review<Group> {
+  if (group === undefined) {
+    return acpProfilesTransaction.preview(acpDir, rendered.documents as Documents, rendered.binding);
+  }
+  switch (group) {
+    case 'free-private':
+      return acpGroupTransactions['free-private'].preview(
+        acpDir,
+        rendered.documents as Record<'free-private', string>,
+        rendered.binding,
+      );
+    case 'free-public':
+      return acpGroupTransactions['free-public'].preview(
+        acpDir,
+        rendered.documents as Record<'free-public', string>,
+        rendered.binding,
+      );
+    case 'included-private':
+      return acpGroupTransactions['included-private'].preview(
+        acpDir,
+        rendered.documents as Record<'included-private', string>,
+        rendered.binding,
+      );
+  }
+}
+
+function acpApplyTx(
+  acpDir: string,
+  rendered: Rendered,
+  digest: string,
+  verify: () => void,
+  group?: Group,
+): string | null {
+  if (group === undefined) {
+    return acpProfilesTransaction.apply(acpDir, rendered.documents as Documents, rendered.binding, digest, verify);
+  }
+  switch (group) {
+    case 'free-private':
+      return acpGroupTransactions['free-private'].apply(
+        acpDir,
+        rendered.documents as Record<'free-private', string>,
+        rendered.binding,
+        digest,
+        verify,
+      );
+    case 'free-public':
+      return acpGroupTransactions['free-public'].apply(
+        acpDir,
+        rendered.documents as Record<'free-public', string>,
+        rendered.binding,
+        digest,
+        verify,
+      );
+    case 'included-private':
+      return acpGroupTransactions['included-private'].apply(
+        acpDir,
+        rendered.documents as Record<'included-private', string>,
+        rendered.binding,
+        digest,
+        verify,
+      );
+  }
+}
+
+function acpRollbackTx(acpDir: string, digest: string, group?: Group): void {
+  if (group === undefined) {
+    acpProfilesTransaction.rollback(acpDir, digest, acpGuard(INVENTORY_GROUPS));
+    return;
+  }
+  switch (group) {
+    case 'free-private':
+      acpGroupTransactions['free-private'].rollback(acpDir, digest, acpGuard(['free-private'] as const));
+      return;
+    case 'free-public':
+      acpGroupTransactions['free-public'].rollback(acpDir, digest, acpGuard(['free-public'] as const));
+      return;
+    case 'included-private':
+      acpGroupTransactions['included-private'].rollback(acpDir, digest, acpGuard(['included-private'] as const));
+      return;
+  }
+}
+
+function prepareAcpProfiles(input: AcpProfilesInput): {
+  canonicalAcpDir: string;
+  canonicalWorkspace: string;
+  groups: Group[];
+  entries: { profile: Profile; providers: string[] }[];
+  distinctProviders: number;
+  rendered: Rendered;
+} {
+  verifyPlugin();
+  const canonicalAcpDir = validateAcpDirScope(input.acpDir, true);
+  const canonicalWorkspace = validateAcpWorkspaceScope(input.workspace, true);
+  const { groups, entries, distinctProviders } = validateAcpProfiles(input.profiles, input.group);
+  const rendered = renderAcpProfiles(
+    canonicalWorkspace,
+    entries,
+    input.inputs,
+    input.full,
+    input.publicCleared,
+  );
+  return { canonicalAcpDir, canonicalWorkspace, groups, entries, distinctProviders, rendered };
+}
+
+export function previewAcpProfiles(input: AcpProfilesInput): AcpProfilesPreview {
+  const { canonicalAcpDir, entries, distinctProviders, rendered } = prepareAcpProfiles(input);
+  const review = acpPreviewTx(canonicalAcpDir, rendered, input.group);
+  const groupSummaries: AcpProfileGroupSummary[] = entries.map(({ profile, providers }) => ({
+    group: profile.group,
+    choices: profile.choices.length,
+    providers: providers.length,
+    hasDefault: profile.defaultId !== null,
+    blockers: [...profile.blockers],
+  }));
+  return {
+    mode: 'aggregate',
+    client: 'devin-acp',
+    digest: review.digest,
+    groups: groupSummaries,
+    totals: {
+      groups: groupSummaries.length,
+      choices: groupSummaries.reduce((sum, entry) => sum + entry.choices, 0),
+      providers: distinctProviders,
+      defaults: groupSummaries.filter((entry) => entry.hasDefault).length,
+      blocked: groupSummaries.filter((entry) => entry.blockers.length > 0).length,
+    },
+    changes: review.changes.map((change) => ({
+      group: change.group,
+      action: change.action,
+      changedFields: fieldDiff(change.before, change.after).length,
+    })),
+  };
+}
+
+export function applyAcpProfiles(input: AcpProfilesInput & { digest: string }): SandboxApplyResult {
+  const { canonicalAcpDir, canonicalWorkspace, groups, rendered } = prepareAcpProfiles(input);
+  const undo = acpApplyTx(
+    canonicalAcpDir,
+    rendered,
+    input.digest,
+    () => {
+      verifyAcpInstalled(canonicalAcpDir, canonicalWorkspace, groups, rendered);
+    },
+    input.group,
+  );
+  return { digest: undo, verified: true };
+}
+
+export function rollbackAcpProfiles(acpDir: string, digest: string, group?: Group): SandboxRollbackResult {
+  if (group !== undefined && !INVENTORY_GROUPS.includes(group)) fail('invalid-profiles');
+  const canonicalAcpDir = validateAcpDirScope(acpDir, false);
+  acpRollbackTx(canonicalAcpDir, digest, group);
   return { restored: true };
 }
