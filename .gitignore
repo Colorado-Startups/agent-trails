@@ -1,0 +1,12 @@
+node_modules/
+local/
+.env*
+mine.json
+reports/
+.DS_Store
+inventory.json
+prices.json
+reconciliation.json
+catalog.json
+evidence.json
+!examples/inventory.json

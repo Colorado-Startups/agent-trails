@@ -1,0 +1,14 @@
+[
+  {
+    "id": "example-perk",
+    "program": "Example Credits",
+    "provider": "Example Cloud",
+    "source": "https://example.com/credits",
+    "checked": "2026-01-17",
+    "traps": {
+      "overage": "bills",
+      "trains_on_data": true
+    },
+    "redemption_code": "discarded"
+  }
+]

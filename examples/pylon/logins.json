@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "id": "example-guide",
+      "name": "Example Sign-in Guide",
+      "provider": "Example Provider",
+      "source": "https://example.com/signin",
+      "checked": "2026-01-16T12:30:00Z",
+      "account_state": "discarded"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "id": "example-plan",
+      "name": "Example Plan",
+      "provider": "Example Provider",
+      "source": "https://example.com/plans/example-plan",
+      "checked": "2026-01-15",
+      "overage": "stops",
+      "trains_on_data": false,
+      "private_notes": "discarded"
+    }
+  ]
+}

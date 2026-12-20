@@ -1,0 +1,517 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { INVENTORY_GROUPS } from '../adapters/public.ts';
+import { projectProfiles, type Profile } from './setup.ts';
+import {
+  apply as applyTransaction,
+  desktopTransaction,
+  preview as previewTransaction,
+  rollback as rollbackTransaction,
+  TransactionError,
+  type Documents,
+} from './transaction.ts';
+import { createTeam, teamInputs, type Worker } from './team.ts';
+import type { Group } from './types.ts';
+
+export class SandboxError extends Error {
+  readonly code: string;
+
+  constructor(code: string) {
+    super(`sandbox ${code}`);
+    this.name = 'SandboxError';
+    this.code = code;
+  }
+}
+
+export type FieldDiff = { field: string; before: unknown; after: unknown };
+export type SandboxChange = { group: Group; action: string; diff: FieldDiff[] };
+export type SandboxPreview = { digest: string; changes: SandboxChange[]; profiles: Profile[] };
+export type SandboxApplyResult = { digest: string | null; verified: true };
+export type SandboxRollbackResult = { restored: true };
+
+const PLUGIN_DIGEST = 'c80e3eabdd7d47a9927052fc1b96c5e08bcbf7046403b2897fdd5fa783f7d097';
+const EXAMPLE_PROVIDER = 'example-vendor';
+const EXAMPLE_PREFIX = `${EXAMPLE_PROVIDER}/`;
+const OVERRIDES = ['opencode.json', 'opencode.jsonc', '.opencode'] as const;
+const DESKTOP_ENV_OVERRIDES = [
+  'OPENCODE_CONFIG',
+  'OPENCODE_CONFIG_CONTENT',
+  'OPENCODE_CONFIG_DIR',
+  'OPENCODE_CONFIG_PROJECT_DISABLE',
+  'OPENCODE_CLI_CONFIG',
+  'OPENCODE_CLI_CONFIG_CONTENT',
+  'OPENCODE_DISABLE_PROJECT_CONFIG',
+] as const;
+const plugin = fileURLToPath(new URL('../adapters/devin-acp/', import.meta.url));
+const pluginIndex = join(plugin, 'index.js');
+
+function fail(code: string): never {
+  throw new SandboxError(code);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validatePort(port: number): void {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) fail('invalid-port');
+}
+
+function rejectOverrides(directory: string, includeManagedDocument: boolean): void {
+  for (const name of OVERRIDES) {
+    if (!includeManagedDocument && name === 'opencode.json') continue;
+    try {
+      lstatSync(join(directory, name));
+      fail('override-conflict');
+    } catch (error) {
+      if (error instanceof SandboxError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') fail('invalid-sandbox');
+    }
+  }
+}
+
+function rejectDesktopEnvironment(): void {
+  for (const name of DESKTOP_ENV_OVERRIDES) {
+    if (process.env[name] !== undefined) fail('override-conflict');
+  }
+}
+
+export function validateSandboxScope(root: string, port: number, checkOverrides = true, desktop = false): string {
+  validatePort(port);
+  if (typeof root !== 'string' || root.length === 0 || root.includes('\0')) fail('invalid-sandbox');
+  let direct;
+  try {
+    direct = lstatSync(root);
+  } catch {
+    fail('invalid-sandbox');
+  }
+  if (direct.isSymbolicLink() || !direct.isDirectory()) fail('invalid-sandbox');
+  let canonical: string;
+  try {
+    canonical = realpathSync(root);
+  } catch {
+    fail('invalid-sandbox');
+  }
+  let canonicalTmp: string;
+  try {
+    canonicalTmp = realpathSync(tmpdir());
+  } catch {
+    fail('invalid-sandbox');
+  }
+  if (dirname(canonical) !== canonicalTmp || !/^agent-trails-[A-Za-z0-9_-]+$/.test(basename(canonical))) {
+    fail('invalid-sandbox');
+  }
+  if (typeof process.getuid === 'function' && direct.uid !== process.getuid()) fail('invalid-sandbox');
+  if ((direct.mode & 0o077) !== 0) fail('invalid-sandbox');
+
+  const workspace = join(canonical, 'workspace');
+  let workspaceStat;
+  try {
+    workspaceStat = lstatSync(workspace);
+  } catch {
+    fail('invalid-workspace');
+  }
+  if (workspaceStat.isSymbolicLink() || !workspaceStat.isDirectory()) fail('invalid-workspace');
+  if (checkOverrides) {
+    rejectOverrides(canonical, true);
+    rejectOverrides(workspace, !desktop);
+    if (desktop) rejectDesktopEnvironment();
+  }
+  return canonical;
+}
+
+function validateProfile(profile: Profile): void {
+  if (profile.blockers.length > 0) fail('profile-blocked');
+  if (profile.defaultId === null || !profile.choices.some((choice) => choice.id === profile.defaultId)) {
+    fail('invalid-profiles');
+  }
+  for (const choice of profile.choices) {
+    if (!choice.id.startsWith(EXAMPLE_PREFIX)) fail('non-synthetic-model');
+    if (!choice.label.includes('Example Vendor / ') || choice.effort.length === 0 || choice.version.length === 0) {
+      fail('invalid-profiles');
+    }
+  }
+}
+
+function validateProfiles(profiles: readonly Profile[], desktop?: Group): Profile[] {
+  const selected = desktop === undefined ? profiles : profiles.filter((profile) => profile.group === desktop);
+  const expected = desktop === undefined ? INVENTORY_GROUPS.length : 1;
+  if (selected.length !== expected) fail('invalid-profiles');
+  const groups = new Set<Group>();
+  for (const profile of selected) {
+    if (!INVENTORY_GROUPS.includes(profile.group) || groups.has(profile.group)) fail('invalid-profiles');
+    groups.add(profile.group);
+    validateProfile(profile);
+  }
+  if (groups.size !== expected) fail('invalid-profiles');
+  return [...selected];
+}
+
+function deny(action: string) {
+  return { action, resource: '*', effect: 'deny' };
+}
+
+function basePolicies() {
+  return [
+    deny('provider.use'),
+    { action: 'provider.use', resource: EXAMPLE_PROVIDER, effect: 'allow' },
+    deny('mcp.use'),
+    deny('websearch.use'),
+  ];
+}
+
+function exampleProvider(port: number, choices: readonly { id: string; label: string; effort: string }[]) {
+  return {
+    name: 'Example Vendor',
+    package: '@opencode/ai/providers/openai-compatible',
+    settings: { baseURL: `http://127.0.0.1:${port}/v1` },
+    models: Object.fromEntries(choices.map((choice) => [
+      choice.id.slice(EXAMPLE_PREFIX.length),
+      {
+        name: choice.label.replace('Example Vendor / ', ''),
+        capabilities: { tools: true, input: ['text'], output: ['text'] },
+        limit: { context: 100000, output: 10000 },
+        cost: { input: 0, output: 0 },
+        variants: [{ id: choice.effort }],
+      },
+    ])),
+  };
+}
+
+type Rendered = {
+  documents: Record<string, string>;
+  binding: string;
+  configs: Record<string, unknown>;
+};
+
+function render(
+  root: string,
+  port: number,
+  profiles: readonly Profile[],
+  inputs: unknown,
+  full: boolean,
+  desktop?: Group,
+): Rendered {
+  const documents: Record<string, string> = {};
+  const configs: Record<string, unknown> = {};
+  const workspace = join(root, 'workspace');
+  for (const profile of profiles) {
+    const shared = ['shell', 'subagent', 'external_directory'].map(deny);
+    const options = {
+      workspace,
+      choices: profile.choices,
+      ...(desktop === undefined ? {} : { client: 'opencode-desktop', group: profile.group }),
+    };
+    const config = {
+      update: 'disable',
+      model: profile.defaultId,
+      default_agent: 'build',
+      policies: basePolicies(),
+      agents: {
+        build: { permissions: shared },
+        plan: { permissions: [...shared, deny('edit')] },
+      },
+      providers: {
+        [EXAMPLE_PROVIDER]: exampleProvider(port, profile.choices),
+      },
+      plugins: [{
+        package: plugin,
+        options,
+      }],
+    };
+    const key = desktop === undefined ? profile.group : 'desktop';
+    configs[key] = config;
+    documents[key] = `${JSON.stringify(config, null, 2)}\n`;
+  }
+  return {
+    documents,
+    binding: desktop === undefined
+      ? JSON.stringify([inputs, full, PLUGIN_DIGEST])
+      : JSON.stringify(['desktop', inputs, full, PLUGIN_DIGEST, desktop, port, 'opencode-desktop']),
+    configs,
+  };
+}
+
+function verifyPlugin(): void {
+  let digest: string;
+  try {
+    digest = createHash('sha256').update(readFileSync(pluginIndex)).digest('hex');
+  } catch {
+    fail('plugin-unavailable');
+  }
+  if (digest !== PLUGIN_DIGEST) fail('plugin-digest');
+}
+
+function verifyInstalled(root: string, rendered: Rendered, desktop?: Group): void {
+  if (desktop === undefined) {
+    for (const group of INVENTORY_GROUPS) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(readFileSync(join(root, `acp-${group}.json`), 'utf8')) as unknown;
+      } catch {
+        fail('static-verification');
+      }
+      if (JSON.stringify(parsed) !== JSON.stringify(rendered.configs[group])) fail('static-verification');
+    }
+    return;
+  }
+
+  const target = join(root, 'workspace', 'opencode.json');
+  let bytes: string;
+  try {
+    bytes = readFileSync(target, 'utf8');
+  } catch {
+    fail('static-verification');
+  }
+  if (bytes !== rendered.documents.desktop) fail('static-verification');
+}
+
+function verifyAll(root: string, port: number, rendered: Rendered, desktop?: Group): void {
+  validateSandboxScope(root, port, true, desktop !== undefined);
+  verifyPlugin();
+  verifyInstalled(root, rendered, desktop);
+}
+
+function cleanDiffValue(value: unknown): unknown {
+  if (typeof value === 'string' && value.startsWith('/')) return '<path>';
+  return value;
+}
+
+function diffValue(field: string, before: unknown, after: unknown, output: FieldDiff[]): void {
+  if (JSON.stringify(before) === JSON.stringify(after)) return;
+  if (isRecord(before) || isRecord(after)) {
+    const left = isRecord(before) ? before : {};
+    const right = isRecord(after) ? after : {};
+    const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].sort();
+    for (const key of keys) diffValue(field === '' ? key : `${field}.${key}`, left[key], right[key], output);
+    return;
+  }
+  if (Array.isArray(before) || Array.isArray(after)) {
+    const left = Array.isArray(before) ? before : [];
+    const right = Array.isArray(after) ? after : [];
+    const length = Math.max(left.length, right.length);
+    for (let index = 0; index < length; index += 1) diffValue(`${field}[${index}]`, left[index], right[index], output);
+    return;
+  }
+  output.push({ field, before: cleanDiffValue(before), after: cleanDiffValue(after) });
+}
+
+function fieldDiff(before: string | null, after: string | null): FieldDiff[] {
+  if (before === after) return [];
+  try {
+    const beforeJson = before === null ? null : JSON.parse(before) as unknown;
+    const afterJson = after === null ? null : JSON.parse(after) as unknown;
+    const output: FieldDiff[] = [];
+    diffValue('', beforeJson, afterJson, output);
+    return output;
+  } catch {
+    return [{ field: '$', before: '<unparsed>', after: '<unparsed>' }];
+  }
+}
+
+type SandboxInput = {
+  root: string;
+  port: number;
+  profiles: Profile[];
+  inputs: unknown;
+  full: boolean;
+  desktop?: Group;
+};
+
+function prepare(input: SandboxInput): { canonical: string; rendered: Rendered; profiles: Profile[] } {
+  verifyPlugin();
+  const canonical = validateSandboxScope(input.root, input.port, true, input.desktop !== undefined);
+  const profiles = validateProfiles(input.profiles, input.desktop);
+  const rendered = render(canonical, input.port, profiles, input.inputs, input.full, input.desktop);
+  return { canonical, rendered, profiles };
+}
+
+export function previewSandbox(input: SandboxInput): SandboxPreview {
+  const { canonical, rendered, profiles } = prepare(input);
+  const review = input.desktop === undefined
+    ? previewTransaction(canonical, rendered.documents as Documents, rendered.binding)
+    : desktopTransaction.preview(join(canonical, 'workspace'), rendered.documents as Record<'desktop', string>, rendered.binding);
+  return {
+    digest: review.digest,
+    changes: review.changes.map((change) => ({
+      group: input.desktop ?? (change.group as Group),
+      action: change.action,
+      diff: fieldDiff(change.before, change.after),
+    })),
+    profiles,
+  };
+}
+
+export function applySandbox(input: SandboxInput & { digest: string }): SandboxApplyResult {
+  const { canonical, rendered } = prepare(input);
+  const undo = input.desktop === undefined
+    ? applyTransaction(canonical, rendered.documents as Documents, rendered.binding, input.digest, () => {
+      verifyAll(canonical, input.port, rendered);
+    })
+    : desktopTransaction.apply(join(canonical, 'workspace'), rendered.documents as Record<'desktop', string>, rendered.binding, input.digest, () => {
+      verifyAll(canonical, input.port, rendered, input.desktop);
+    });
+  return { digest: undo, verified: true };
+}
+
+function desktopGuard(expected: Group): (documents: Record<'desktop', string>) => void {
+  return (documents) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(documents.desktop) as unknown;
+    } catch {
+      throw new TransactionError('receipt-invalid');
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.plugins)) throw new TransactionError('receipt-invalid');
+    const first: unknown = parsed.plugins[0];
+    if (!isRecord(first) || !isRecord(first.options)) throw new TransactionError('receipt-invalid');
+    if (first.options.client !== 'opencode-desktop') throw new TransactionError('group-mismatch');
+    if (first.options.group !== expected) throw new TransactionError('group-mismatch');
+    if (first.options.teamPort !== undefined) throw new TransactionError('group-mismatch');
+  };
+}
+
+export function rollbackSandbox(root: string, port: number, digest: string, desktop?: Group): SandboxRollbackResult {
+  const canonical = validateSandboxScope(root, port, false, desktop !== undefined);
+  if (desktop === undefined) rollbackTransaction(canonical, digest);
+  else desktopTransaction.rollback(join(canonical, 'workspace'), digest, desktopGuard(desktop));
+  return { restored: true };
+}
+
+export type TeamClient = 'devin-acp' | 'opencode-desktop';
+export type TeamSandbox = {
+  preview: () => { digest: string };
+  apply: (digest: string) => SandboxApplyResult;
+  rollback: (digest: string) => SandboxRollbackResult;
+};
+
+function teamRender(
+  root: string,
+  port: number,
+  client: TeamClient,
+  profile: Profile,
+  inputs: unknown,
+  roster: readonly Worker[],
+): Rendered {
+  const workspace = join(root, 'workspace');
+  const denyAll = { action: '*', resource: '*', effect: 'deny' };
+  const readFixture = { action: 'read', resource: 'fixture.txt', effect: 'allow' };
+  const editFixture = { action: 'edit', resource: 'fixture.txt', effect: 'allow' };
+  const lead = roster.find((worker) => worker.agent === 'team');
+  if (lead === undefined) fail('invalid-profiles');
+
+  // Team roles deny everything first, then regain exactly the fixture access
+  // their step needs; the team default itself has no tools at all.
+  const config = {
+    update: 'disable',
+    model: lead.id,
+    default_agent: 'team',
+    policies: basePolicies(),
+    agents: {
+      team: { mode: 'primary', permissions: [denyAll], steps: 1 },
+      research: { mode: 'primary', permissions: [denyAll, readFixture], steps: 2 },
+      writer: { mode: 'primary', permissions: [denyAll, editFixture], steps: 2 },
+      reviewer: { mode: 'primary', permissions: [denyAll, readFixture], steps: 2 },
+      build: { permissions: [denyAll, editFixture], steps: 2 },
+      plan: { permissions: [denyAll, readFixture], steps: 2 },
+    },
+    providers: {
+      [EXAMPLE_PROVIDER]: exampleProvider(port, profile.choices),
+    },
+    plugins: [{
+      package: plugin,
+      options: {
+        workspace,
+        client,
+        group: 'free-private',
+        teamPort: port,
+        workers: roster.map((worker) => ({ agent: worker.agent, id: worker.id, effort: worker.effort })),
+      },
+    }],
+  };
+  return {
+    documents: { desktop: `${JSON.stringify(config, null, 2)}\n` },
+    binding: JSON.stringify(['team', client, 'free-private', inputs, roster, PLUGIN_DIGEST, port]),
+    configs: { desktop: config },
+  };
+}
+
+function teamGuard(client: TeamClient): (documents: Record<'desktop', string>) => void {
+  return (documents) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(documents.desktop) as unknown;
+    } catch {
+      throw new TransactionError('receipt-invalid');
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.plugins)) throw new TransactionError('receipt-invalid');
+    const first: unknown = parsed.plugins[0];
+    if (!isRecord(first) || !isRecord(first.options)) throw new TransactionError('receipt-invalid');
+    if (first.options.client !== client) throw new TransactionError('group-mismatch');
+    if (first.options.group !== 'free-private') throw new TransactionError('group-mismatch');
+    if (typeof first.options.teamPort !== 'number') throw new TransactionError('group-mismatch');
+  };
+}
+
+export function teamSandbox(root: string, port: number, client: TeamClient): TeamSandbox {
+  if (client !== 'devin-acp' && client !== 'opencode-desktop') fail('invalid-client');
+
+  // Fixtures load and validate inside prepare so apply recomputes them and
+  // rollback never needs them; an empty capacity validates metadata only.
+  function prepare(): { canonical: string; rendered: Rendered } {
+    verifyPlugin();
+    const canonical = validateSandboxScope(root, port, true, true);
+    let data: ReturnType<typeof teamInputs>;
+    try {
+      data = teamInputs();
+      createTeam(data, { group: 'free-private', capacity: {} });
+    } catch {
+      fail('invalid-profiles');
+    }
+    const { inputs, roster } = data;
+    let profile: Profile | undefined;
+    try {
+      profile = projectProfiles(inputs, {}).find((entry) => entry.group === 'free-private');
+    } catch {
+      fail('invalid-profiles');
+    }
+    if (profile === undefined || profile.blockers.length > 0) fail('profile-blocked');
+    validateProfile(profile);
+    return { canonical, rendered: teamRender(canonical, port, client, profile, inputs, roster) };
+  }
+
+  return {
+    preview() {
+      const { canonical, rendered } = prepare();
+      const review = desktopTransaction.preview(
+        join(canonical, 'workspace'),
+        rendered.documents as Record<'desktop', string>,
+        rendered.binding,
+      );
+      return { digest: review.digest };
+    },
+    apply(digest: string) {
+      const { canonical, rendered } = prepare();
+      const undo = desktopTransaction.apply(
+        join(canonical, 'workspace'),
+        rendered.documents as Record<'desktop', string>,
+        rendered.binding,
+        digest,
+        () => {
+          validateSandboxScope(canonical, port, true, true);
+          verifyPlugin();
+          verifyInstalled(canonical, rendered, 'free-private');
+        },
+      );
+      return { digest: undo, verified: true };
+    },
+    rollback(digest: string) {
+      const canonical = validateSandboxScope(root, port, false, true);
+      desktopTransaction.rollback(join(canonical, 'workspace'), digest, teamGuard(client));
+      return { restored: true };
+    },
+  };
+}

@@ -1,0 +1,33 @@
+{
+  "checkedAt": "2026-01-09T00:00:00Z",
+  "scope": "synthetic setup text rates",
+  "rows": [
+    {
+      "group": "free-private",
+      "id": "example-vendor/example-model",
+      "source": "https://example.com/pricing/private",
+      "classification": "zero listed text rates",
+      "input": "0",
+      "output": 0,
+      "request": "0.0"
+    },
+    {
+      "group": "free-public",
+      "id": "example-vendor/public/model:2.0",
+      "source": "https://example.com/pricing/public",
+      "classification": "zero listed text rates",
+      "input": "0",
+      "output": 0,
+      "request": "0.0"
+    },
+    {
+      "group": "included-private",
+      "id": "example-vendor/included-model:3.0",
+      "source": "https://example.com/pricing/included",
+      "classification": "zero listed text rates",
+      "input": "0",
+      "output": 0,
+      "request": "0.0"
+    }
+  ]
+}

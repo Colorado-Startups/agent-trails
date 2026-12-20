@@ -1,0 +1,18 @@
+{
+  "community": "Example Community",
+  "topic": "Example Topic",
+  "perks": [
+    {
+      "id": "example-community-perk",
+      "program": "Example Community Credits",
+      "provider": "Example Community Cloud",
+      "sourceUrl": "https://example.com/community-credits",
+      "checkedAt": "2026-01-18T00:00:00Z",
+      "traps": {
+        "overage": "unknown",
+        "trainsOnData": false
+      },
+      "membership": "discarded"
+    }
+  ]
+}
