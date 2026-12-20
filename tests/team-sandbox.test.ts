@@ -239,7 +239,7 @@ function teamRequest(overrides: Partial<Omit<PluginEvent, 'model'>> & { model?: 
     model: {
       providerID: modelOverrides?.providerID ?? 'example-vendor',
       id: modelOverrides?.id ?? 'team/writer-a',
-      variant: modelOverrides?.variant ?? 'medium',
+      variant: modelOverrides !== undefined && 'variant' in modelOverrides ? modelOverrides.variant : 'medium',
     },
     headers: {},
     ...rest,
@@ -334,9 +334,25 @@ test('invalid team options fail closed while ordinary harness stays synchronous'
   for (const broken of [
     { teamPort: 80 },
     { teamPort: '47821' },
-    { group: 'free-public' },
+    { group: 'not-a-group' },
     { workers: [] },
-    { workers: [{ agent: 'writer', id: 'realvendor/model', effort: 'medium' }] },
+    { workers: [{ agent: 'writer', id: 'no-slash', effort: 'medium' }] },
+    { workers: [{ agent: 'writer', id: 'bad vendor/model', effort: 'medium' }] },
+    { workers: [{ agent: 'writer', id: 'vendor/', effort: 'medium' }] },
+    { workers: [
+      { agent: 'team', id: 'alpha-vendor/lead', effort: 'default' },
+      { agent: 'writer', id: 'alpha-vendor/lead', effort: 'default' },
+    ] },
+    { workers: [
+      { agent: 'team', id: 'alpha-vendor/lead', effort: '   ' },
+    ] },
+    { workers: [
+      { agent: 'team', id: 'alpha-vendor/lead', effort: 'medium\n' },
+    ] },
+    { workers: [
+      { agent: 'team', id: 'alpha-vendor/lead-1', effort: 'default' },
+      { agent: 'team', id: 'alpha-vendor/lead-2', effort: 'default' },
+    ] },
     { workers: WORKERS.filter((worker) => worker.agent !== 'team') },
   ]) {
     const { handler } = await teamHarness(broken);
@@ -356,4 +372,46 @@ test('invalid team options fail closed while ordinary harness stays synchronous'
   const outcome = ordinary.handler(syncEvent);
   assert.equal(outcome instanceof Promise, false);
   assert.equal(syncEvent.headers['x-agent-trails-kind'], 'primary');
+});
+
+test('team plugin accepts non-example-vendor workers across groups and enforces exact effort', async () => {
+  const realWorkers = [
+    { agent: 'team', id: 'alpha-vendor/lead-a', effort: 'default' },
+    { agent: 'writer', id: 'beta-vendor/writer-a', effort: 'medium' },
+    { agent: 'reviewer', id: 'gamma-vendor/reviewer-a', effort: 'default' },
+  ];
+  for (const group of ['included-private', 'free-public'] as const) {
+    const { handler } = await teamHarness({
+      client: 'opencode-desktop',
+      group,
+      workers: realWorkers,
+    }, 'opencode-desktop');
+    const fetchStub = stubFetch(204);
+    try {
+      const leadEvent = teamRequest({
+        agent: 'team',
+        model: { providerID: 'alpha-vendor', id: 'lead-a', variant: undefined },
+      });
+      await handler(leadEvent);
+      const writerEvent = teamRequest({
+        agent: 'writer',
+        model: { providerID: 'beta-vendor', id: 'writer-a', variant: 'medium' },
+      });
+      await handler(writerEvent);
+      assert.equal(fetchStub.calls.length, 2);
+
+      await assert.rejects(
+        async () => {
+          await handler(teamRequest({
+            agent: 'writer',
+            model: { providerID: 'beta-vendor', id: 'writer-a', variant: undefined },
+          }));
+        },
+        /Blocked by ACP profile/,
+      );
+      assert.equal(fetchStub.calls.length, 2);
+    } finally {
+      fetchStub.restore();
+    }
+  }
 });

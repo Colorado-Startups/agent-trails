@@ -1,6 +1,18 @@
 const TEAM_AGENTS = ['team', 'research', 'writer', 'reviewer'];
 const MANUAL_AGENTS = ['build', 'plan'];
 const VERIFIED_VERSIONS = ['2.6.3', '2.6.6'];
+const INVENTORY_GROUPS = ['free-private', 'free-public', 'included-private'];
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+function validInventoryId(value) {
+  if (typeof value !== 'string') return false;
+  const [provider, ...parts] = value.split('/');
+  return (
+    /^[a-zA-Z0-9._-]+$/.test(provider) &&
+    parts.length > 0 &&
+    parts.every((part) => part.length > 0 && !/\s/.test(part) && !CONTROL_CHARS.test(part))
+  );
+}
 
 function blocked(kind) {
   throw new Error(kind === 'title' ? 'Blocked by ACP profile: title' : 'Blocked by ACP profile');
@@ -8,21 +20,24 @@ function blocked(kind) {
 
 function validTeamOptions(options) {
   if (!Number.isInteger(options.teamPort) || options.teamPort < 1024 || options.teamPort > 65535) return null;
-  if (options.group !== 'free-private') return null;
+  if (typeof options.group !== 'string' || !INVENTORY_GROUPS.includes(options.group)) return null;
   if (!Array.isArray(options.workers) || options.workers.length === 0) return null;
   const byAgent = new Map();
+  const seenIds = new Set();
   for (const worker of options.workers) {
     if (
       worker === null ||
       typeof worker !== 'object' ||
       !TEAM_AGENTS.includes(worker.agent) ||
-      typeof worker.id !== 'string' ||
-      !worker.id.startsWith('example-vendor/') ||
+      !validInventoryId(worker.id) ||
+      seenIds.has(worker.id) ||
       typeof worker.effort !== 'string' ||
-      worker.effort.length === 0
+      worker.effort.trim().length === 0 ||
+      CONTROL_CHARS.test(worker.effort)
     ) {
       return null;
     }
+    seenIds.add(worker.id);
     const list = byAgent.get(worker.agent) ?? [];
     list.push({ id: worker.id, effort: worker.effort });
     byAgent.set(worker.agent, list);

@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INVENTORY_GROUPS, validInventoryId } from '../adapters/public.ts';
-import { projectProfiles, type Profile } from './setup.ts';
+import { projectProfiles, type Profile, type ProjectionInputs } from './setup.ts';
 import {
   apply as applyTransaction,
   desktopTransaction,
@@ -13,7 +13,7 @@ import {
   TransactionError,
   type Documents,
 } from './transaction.ts';
-import { createTeam, teamInputs, type Worker } from './team.ts';
+import { createTeam, teamInputs, type Agent, type Worker } from './team.ts';
 import type { Group } from './types.ts';
 
 export class SandboxError extends Error {
@@ -55,7 +55,29 @@ export type WorkspaceInput = {
   publicCleared: boolean;
 };
 
-const PLUGIN_DIGEST = '5782f251b4a5bca6d3505a13a65fde086627e3cc74ba7e54bd14121e9b7a6354';
+export type TeamWorkspacePreview = {
+  mode: 'aggregate';
+  digest: string;
+  group: Group;
+  client: TeamClient;
+  workers: number;
+  providers: number;
+  agents: Record<Agent, number>;
+  blockers: string[];
+  changes: WorkspaceChange[];
+};
+export type TeamWorkspaceInput = {
+  workspace: string;
+  desktop: Group;
+  client: TeamClient;
+  port: number;
+  profiles: Profile[];
+  inputs: ProjectionInputs;
+  roster: Worker[];
+  publicCleared: boolean;
+};
+
+const PLUGIN_DIGEST = '52786804b929cc5d8c6c5af03ec16f730f19a93d4da1579c2a7cf572d6a89416';
 const EXAMPLE_PROVIDER = 'example-vendor';
 const EXAMPLE_PREFIX = `${EXAMPLE_PROVIDER}/`;
 const OVERRIDES = ['opencode.json', 'opencode.jsonc', '.opencode'] as const;
@@ -799,5 +821,173 @@ export function applyWorkspace(input: WorkspaceInput & { digest: string }): Sand
 export function rollbackWorkspace(workspace: string, desktop: Group, digest: string): SandboxRollbackResult {
   const canonical = validateWorkspaceScope(workspace, false);
   desktopTransaction.rollback(canonical, digest, desktopGuard(desktop));
+  return { restored: true };
+}
+
+function teamWorkspaceGuard(expectedGroup: Group, expectedClient: TeamClient): (documents: Record<'desktop', string>) => void {
+  return (documents) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(documents.desktop) as unknown;
+    } catch {
+      throw new TransactionError('receipt-invalid');
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.plugins)) throw new TransactionError('receipt-invalid');
+    const first: unknown = parsed.plugins[0];
+    if (!isRecord(first) || !isRecord(first.options)) throw new TransactionError('receipt-invalid');
+    if (first.options.client !== expectedClient) throw new TransactionError('group-mismatch');
+    if (first.options.group !== expectedGroup) throw new TransactionError('group-mismatch');
+    if (typeof first.options.teamPort !== 'number') throw new TransactionError('group-mismatch');
+  };
+}
+
+function renderTeamWorkspace(
+  workspace: string,
+  profile: Profile,
+  client: TeamClient,
+  port: number,
+  providers: readonly string[],
+  roster: readonly Worker[],
+  inputs: ProjectionInputs,
+  publicCleared: boolean,
+): Rendered {
+  const lead = roster.find((worker) => worker.agent === 'team');
+  if (lead === undefined) fail('invalid-profiles');
+  const denyAll = { action: '*', resource: '*', effect: 'deny' };
+  const readWorkspace = { action: 'read', resource: '*', effect: 'allow' };
+  const editWorkspace = { action: 'edit', resource: '*', effect: 'allow' };
+  const denyEscapes = ['shell', 'subagent', 'external_directory'].map(deny);
+  const policies = [
+    deny('provider.use'),
+    ...providers.map((provider) => ({ action: 'provider.use', resource: provider, effect: 'allow' })),
+    deny('mcp.use'),
+    deny('websearch.use'),
+  ];
+  const config = {
+    update: 'disable',
+    model: lead.id,
+    default_agent: 'team',
+    policies,
+    agents: {
+      team: { mode: 'primary', permissions: [denyAll], steps: 1 },
+      research: { mode: 'primary', permissions: [denyAll, readWorkspace, ...denyEscapes], steps: 2 },
+      writer: { mode: 'primary', permissions: [denyAll, editWorkspace, ...denyEscapes], steps: 2 },
+      reviewer: { mode: 'primary', permissions: [denyAll, readWorkspace, ...denyEscapes], steps: 2 },
+      build: { permissions: [denyAll, readWorkspace, editWorkspace, ...denyEscapes], steps: 2 },
+      plan: { permissions: [denyAll, readWorkspace, ...denyEscapes], steps: 2 },
+    },
+    plugins: [{
+      package: plugin,
+      options: {
+        workspace,
+        client,
+        group: profile.group,
+        teamPort: port,
+        workers: roster.map((worker) => ({ agent: worker.agent, id: worker.id, effort: worker.effort })),
+      },
+    }],
+  };
+  return {
+    documents: { desktop: `${JSON.stringify(config, null, 2)}\n` },
+    binding: JSON.stringify(['workspace-team', inputs, roster, publicCleared, PLUGIN_DIGEST, profile.group, client, port]),
+    configs: { desktop: config },
+  };
+}
+
+function prepareTeamWorkspace(input: TeamWorkspaceInput): {
+  canonical: string;
+  profile: Profile;
+  providers: string[];
+  agents: Record<Agent, number>;
+  rendered: Rendered;
+} {
+  verifyPlugin();
+  if (input.client !== 'devin-acp' && input.client !== 'opencode-desktop') fail('invalid-client');
+  validatePort(input.port);
+  const canonical = validateWorkspaceScope(input.workspace, true);
+  const { profile } = validateWorkspaceProfile(input.profiles, input.desktop);
+  if (!Array.isArray(input.roster) || input.roster.length === 0) fail('invalid-profiles');
+  try {
+    createTeam(
+      { inputs: input.inputs, roster: input.roster },
+      { group: input.desktop, publicCleared: input.publicCleared, capacity: {} },
+    );
+  } catch {
+    fail('invalid-profiles');
+  }
+  if (input.roster.filter((worker) => worker.agent === 'team').length !== 1) fail('invalid-profiles');
+
+  const providerSet = new Set<string>();
+  const agents: Record<Agent, number> = { team: 0, research: 0, writer: 0, reviewer: 0 };
+  for (const worker of input.roster) {
+    const slash = worker.id.indexOf('/');
+    if (slash <= 0) fail('invalid-profiles');
+    providerSet.add(worker.id.slice(0, slash));
+    agents[worker.agent] += 1;
+  }
+  const providers = [...providerSet].sort();
+  if (providers.length === 0) fail('invalid-profiles');
+
+  const rendered = renderTeamWorkspace(
+    canonical,
+    profile,
+    input.client,
+    input.port,
+    providers,
+    input.roster,
+    input.inputs,
+    input.publicCleared,
+  );
+  return { canonical, profile, providers, agents, rendered };
+}
+
+export function previewTeamWorkspace(input: TeamWorkspaceInput): TeamWorkspacePreview {
+  const { canonical, profile, providers, agents, rendered } = prepareTeamWorkspace(input);
+  const review = desktopTransaction.preview(
+    canonical,
+    rendered.documents as Record<'desktop', string>,
+    rendered.binding,
+  );
+  return {
+    mode: 'aggregate',
+    digest: review.digest,
+    group: input.desktop,
+    client: input.client,
+    workers: input.roster.length,
+    providers: providers.length,
+    agents,
+    blockers: [...profile.blockers],
+    changes: review.changes.map((change) => ({
+      group: input.desktop,
+      action: change.action,
+      changedFields: fieldDiff(change.before, change.after).length,
+    })),
+  };
+}
+
+export function applyTeamWorkspace(input: TeamWorkspaceInput & { digest: string }): SandboxApplyResult {
+  const { canonical, rendered } = prepareTeamWorkspace(input);
+  const undo = desktopTransaction.apply(
+    canonical,
+    rendered.documents as Record<'desktop', string>,
+    rendered.binding,
+    input.digest,
+    () => {
+      verifyWorkspaceInstalled(canonical, rendered);
+    },
+  );
+  return { digest: undo, verified: true };
+}
+
+export function rollbackTeamWorkspace(
+  workspace: string,
+  desktop: Group,
+  client: TeamClient,
+  digest: string,
+): SandboxRollbackResult {
+  if (client !== 'devin-acp' && client !== 'opencode-desktop') fail('invalid-client');
+  if (!INVENTORY_GROUPS.includes(desktop)) fail('invalid-profiles');
+  const canonical = validateWorkspaceScope(workspace, false);
+  desktopTransaction.rollback(canonical, digest, teamWorkspaceGuard(desktop, client));
   return { restored: true };
 }

@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import {
   cleanRequiredString,
@@ -44,7 +46,27 @@ export type RunOutcome = {
   trace: (Agent | 'test')[];
 };
 
+export type TeamData = { inputs: ProjectionInputs; roster: Worker[] };
+export type TeamGateSlot = {
+  sessionID: string;
+  agent: Agent | 'build' | 'plan';
+  id: string;
+  effort: string;
+  authorize: () => boolean;
+};
+export type TeamGateStats = { granted: number; denied: number; malformed: number };
+export type TeamGate = {
+  readonly port: number;
+  arm(slot: TeamGateSlot): void;
+  disarm(): void;
+  stats(): TeamGateStats;
+  close(): Promise<void>;
+};
+
 const AGENTS: readonly Agent[] = ['team', 'research', 'writer', 'reviewer'];
+const GATE_AGENTS: readonly (Agent | 'build' | 'plan')[] = ['team', 'research', 'writer', 'reviewer', 'build', 'plan'];
+const ROSTER_KEYS = 'agent,effort,family,group,id,pool,version';
+const MAX_GATE_BODY_BYTES = 4096;
 const INTENTS: readonly Intent[] = ['simple', 'research', 'change'];
 const EXAMPLE_PREFIX = 'example-vendor/';
 const COOLDOWN_MS = 60_000;
@@ -98,7 +120,7 @@ export function parseWorker(raw: unknown): Worker {
   const { agent, group, id } = row;
   if (typeof agent !== 'string' || !AGENTS.includes(agent as Agent)) fail();
   if (typeof group !== 'string' || !INVENTORY_GROUPS.includes(group as Group)) fail();
-  if (typeof id !== 'string' || !validInventoryId(id) || !id.startsWith(EXAMPLE_PREFIX)) fail();
+  if (typeof id !== 'string' || !validInventoryId(id)) fail();
   return {
     agent: agent as Agent,
     group: group as Group,
@@ -110,10 +132,28 @@ export function parseWorker(raw: unknown): Worker {
   };
 }
 
+export function parseTeamRoster(raw: unknown): Worker[] {
+  const root = expectRecord(raw);
+  if (Object.keys(root).sort().join(',') !== 'version,workers') fail();
+  if (root.version !== 1) fail();
+  const seenIds = new Set<string>();
+  const workers = expectArray(root.workers).map((entry) => {
+    const row = expectRecord(entry);
+    if (Object.keys(row).sort().join(',') !== ROSTER_KEYS) fail();
+    const worker = parseWorker(row);
+    if (seenIds.has(worker.id)) fail();
+    seenIds.add(worker.id);
+    return worker;
+  });
+  if (workers.length === 0) fail();
+  return workers;
+}
+
 type RosterEntry = { worker: Worker; trial: { passed: number; total: number } };
 
 function parseRosterEntry(raw: unknown): RosterEntry {
   const worker = parseWorker(raw);
+  if (!worker.id.startsWith(EXAMPLE_PREFIX)) fail();
   const trials = expectRecord(expectRecord(raw).trials);
   // Only the trial for the worker's own required role is read; anything else
   // in the file is ignored rather than interpreted.
@@ -218,7 +258,7 @@ type Eligibility = {
 };
 
 export function createTeam(
-  data: ReturnType<typeof teamInputs>,
+  data: TeamData,
   options: {
     group: Group;
     publicCleared?: boolean;
@@ -455,4 +495,142 @@ export function createTeam(
   }
 
   return { run };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export async function createTeamGate(port = 0): Promise<TeamGate> {
+  if (port !== 0 && (!Number.isInteger(port) || port < 1024 || port > 65535)) fail();
+
+  let activeSlot: TeamGateSlot | null = null;
+  let closed = false;
+  let granted = 0;
+  let denied = 0;
+  let malformed = 0;
+  const seenSessions = new Set<string>();
+
+  const server: Server = createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/team/authorize') {
+      malformed += 1;
+      res.writeHead(403).end();
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let finished = false;
+
+    const finish = (status: number): void => {
+      if (finished) return;
+      finished = true;
+      res.writeHead(status).end();
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      if (finished) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_GATE_BODY_BYTES) {
+        malformed += 1;
+        chunks.length = 0;
+        finished = true;
+        res.writeHead(403, { Connection: 'close' }).end();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('error', () => {
+      if (!finished) {
+        malformed += 1;
+        finish(403);
+      }
+    });
+
+    req.on('end', () => {
+      if (finished) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+      } catch {
+        malformed += 1;
+        finish(403);
+        return;
+      }
+      if (
+        !isPlainRecord(parsed) ||
+        typeof parsed.sessionID !== 'string' ||
+        typeof parsed.agent !== 'string' ||
+        typeof parsed.id !== 'string' ||
+        typeof parsed.effort !== 'string'
+      ) {
+        malformed += 1;
+        finish(403);
+        return;
+      }
+      if (
+        activeSlot !== null &&
+        parsed.sessionID === activeSlot.sessionID &&
+        parsed.agent === activeSlot.agent &&
+        parsed.id === activeSlot.id &&
+        parsed.effort === activeSlot.effort &&
+        activeSlot.authorize() === true
+      ) {
+        granted += 1;
+        finish(204);
+        return;
+      }
+      denied += 1;
+      finish(403);
+    });
+  });
+
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') {
+    server.close();
+    fail();
+  }
+  const boundPort = address.port;
+
+  return {
+    get port(): number {
+      return boundPort;
+    },
+    arm(slot: TeamGateSlot): void {
+      if (closed || activeSlot !== null) fail();
+      if (
+        !isPlainRecord(slot) ||
+        typeof slot.sessionID !== 'string' ||
+        slot.sessionID.length === 0 ||
+        !GATE_AGENTS.includes(slot.agent) ||
+        typeof slot.id !== 'string' ||
+        !validInventoryId(slot.id) ||
+        typeof slot.effort !== 'string' ||
+        slot.effort.trim().length === 0 ||
+        typeof slot.authorize !== 'function'
+      ) {
+        fail();
+      }
+      if (seenSessions.has(slot.sessionID)) fail();
+      seenSessions.add(slot.sessionID);
+      activeSlot = { ...slot };
+    },
+    disarm(): void {
+      activeSlot = null;
+    },
+    stats(): TeamGateStats {
+      return { granted, denied, malformed };
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      activeSlot = null;
+      const closing = once(server, 'close');
+      server.close();
+      await closing;
+    },
+  };
 }

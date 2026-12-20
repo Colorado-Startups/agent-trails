@@ -8,17 +8,23 @@ import { rank, type RankOutput } from './rank.ts';
 import { projectProfiles, type Profile } from './setup.ts';
 import {
   applySandbox,
+  applyTeamWorkspace,
   applyWorkspace,
   previewSandbox,
+  previewTeamWorkspace,
   previewWorkspace,
   rollbackSandbox,
+  rollbackTeamWorkspace,
   rollbackWorkspace,
   SandboxError,
   validateWorkspaceScope,
   type SandboxApplyResult,
   type SandboxRollbackResult,
+  type TeamClient,
+  type TeamWorkspacePreview,
   type WorkspacePreview,
 } from './sandbox.ts';
+import { parseTeamRoster } from './team.ts';
 import { TransactionError } from './transaction.ts';
 import { ROLES, type Catalog, type Group, type Listing, type Role, type Status } from './types.ts';
 
@@ -349,11 +355,14 @@ type SetupCliOptions = {
   demo: boolean;
   publicCleared: boolean;
   full: boolean;
+  team: boolean;
   catalog?: string;
   inventory?: string;
   prices?: string;
   evidence?: string;
   acp?: string;
+  roster?: string;
+  client?: string;
   sandbox?: string;
   workspace?: string;
   port?: string;
@@ -361,8 +370,8 @@ type SetupCliOptions = {
   desktop?: string;
 };
 
-const SETUP_BOOLEAN_FLAGS = new Set(['help', 'json', 'demo', 'public-cleared', 'full']);
-const SETUP_STRING_FLAGS = new Set(['catalog', 'inventory', 'prices', 'evidence', 'acp', 'sandbox', 'workspace', 'port', 'digest', 'desktop']);
+const SETUP_BOOLEAN_FLAGS = new Set(['help', 'json', 'demo', 'public-cleared', 'full', 'team']);
+const SETUP_STRING_FLAGS = new Set(['catalog', 'inventory', 'prices', 'evidence', 'acp', 'roster', 'client', 'sandbox', 'workspace', 'port', 'digest', 'desktop']);
 
 function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
   const options: SetupCliOptions = {
@@ -371,6 +380,7 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
     demo: false,
     publicCleared: false,
     full: false,
+    team: false,
   };
   const seen = new Set<string>();
 
@@ -389,6 +399,7 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
       if (flag === 'demo') options.demo = true;
       if (flag === 'public-cleared') options.publicCleared = true;
       if (flag === 'full') options.full = true;
+      if (flag === 'team') options.team = true;
       continue;
     }
 
@@ -409,6 +420,8 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
     if (flag === 'prices') options.prices = value;
     if (flag === 'evidence') options.evidence = value;
     if (flag === 'acp') options.acp = value;
+    if (flag === 'roster') options.roster = value;
+    if (flag === 'client') options.client = value;
     if (flag === 'sandbox') options.sandbox = value;
     if (flag === 'workspace') options.workspace = value;
     if (flag === 'port') options.port = value;
@@ -429,14 +442,18 @@ Usage:
   node src/cli.ts setup preview --desktop GROUP --workspace DIR --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
   node src/cli.ts setup apply --desktop GROUP --workspace DIR --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
   node src/cli.ts setup rollback --desktop GROUP --workspace DIR --digest HEX [--json]
+  node src/cli.ts setup preview --desktop GROUP --workspace DIR --team --roster FILE --port N [--client CLIENT] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]
+  node src/cli.ts setup apply --desktop GROUP --workspace DIR --team --roster FILE --port N [--client CLIENT] --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]
+  node src/cli.ts setup rollback --desktop GROUP --workspace DIR --team [--client CLIENT] --digest HEX [--json]
 
 Output:
   --json            Emit JSON. Real-input output remains aggregate and redacts model identifiers
   --help            Show this help
 
 Desktop GROUP is one of free-private, free-public, or included-private.
+Team CLIENT is opencode-desktop (default) or devin-acp.
 Real-input --workspace is project-scoped only (global OpenCode settings directories are always rejected) and aggregate-only.
-Activation is fail-closed: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=opencode-desktop or all models are removed and requests blocked.
+Activation is fail-closed: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT matching CLIENT or all models are removed and requests blocked.
 
 The preview is offline. It never writes provider configuration, verifies access, activates a model, or treats observation as entitlement.`;
 }
@@ -536,6 +553,12 @@ function setupDesktop(value: string | undefined): Group | undefined {
   return value as Group;
 }
 
+function setupClient(value: string | undefined): TeamClient {
+  if (value === undefined) return 'opencode-desktop';
+  if (value !== 'opencode-desktop' && value !== 'devin-acp') usageFail('client-invalid');
+  return value;
+}
+
 function renderSandboxText(action: string, value: unknown, desktop?: Group): string {
   return `Agent Trails synthetic ${desktop === undefined ? 'ACP' : 'OpenCode Desktop'} sandbox ${action}
 offline static verification only | synthetic data | no protocol run
@@ -573,6 +596,40 @@ Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=opencode-des
 Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, and paths.`;
 }
 
+function renderTeamWorkspaceText(
+  action: string,
+  value: TeamWorkspacePreview | SandboxApplyResult | SandboxRollbackResult,
+  desktop: Group,
+  client: TeamClient,
+): string {
+  const rows: string[][] = [['group', desktop], ['client', client]];
+  if ('mode' in value) {
+    rows.push(['digest', value.digest]);
+    rows.push(['workers', String(value.workers)]);
+    rows.push(['providers', String(value.providers)]);
+    rows.push(['agents.team', String(value.agents.team)]);
+    rows.push(['agents.research', String(value.agents.research)]);
+    rows.push(['agents.writer', String(value.agents.writer)]);
+    rows.push(['agents.reviewer', String(value.agents.reviewer)]);
+    rows.push(['blockers', String(value.blockers.length)]);
+    for (const change of value.changes) {
+      rows.push([`change.${change.group}`, `${change.action} (${change.changedFields} fields)`]);
+    }
+  } else if ('verified' in value) {
+    rows.push(['digest', value.digest ?? '(none)']);
+    rows.push(['verified', value.verified ? 'yes' : 'no']);
+  } else {
+    rows.push(['restored', value.restored ? 'yes' : 'no']);
+  }
+  return `Agent Trails Team workspace ${action}
+offline static verification only | aggregate only | no protocol run
+
+${renderTable(['Metric', 'Value'], rows)}
+
+Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=${client}; unmarked launches fail closed (all models removed).
+Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, families, pools, and paths.`;
+}
+
 function runSetup(args: readonly string[]): number {
   try {
     const action = args[0];
@@ -586,7 +643,7 @@ function runSetup(args: readonly string[]): number {
 
     const fileValues = [options.catalog, options.inventory, options.prices, options.evidence, options.acp];
     const hasFileInput = fileValues.some((value) => value !== undefined);
-    const hasSandbox = options.sandbox !== undefined || options.port !== undefined;
+    const hasSandbox = options.sandbox !== undefined;
     const hasWorkspace = options.workspace !== undefined;
     if (hasWorkspace) {
       if (options.demo || hasSandbox) throw new UsageError();
@@ -594,6 +651,61 @@ function runSetup(args: readonly string[]): number {
       if (desktop === undefined) throw new UsageError();
       if (action === 'preview' && options.digest !== undefined) usageFail('digest-forbidden');
       const digest = action === 'preview' ? undefined : validDigestArgument(options.digest);
+      if (options.team) {
+        if (options.full) throw new UsageError();
+        const client = setupClient(options.client);
+        if (action === 'rollback') {
+          if (hasFileInput || options.roster !== undefined || options.port !== undefined || options.publicCleared || options.full) {
+            throw new UsageError();
+          }
+          const result = rollbackTeamWorkspace(options.workspace ?? '', desktop, client, digest ?? '');
+          if (options.json) console.log(JSON.stringify(result, null, 2));
+          else console.log(renderTeamWorkspaceText(action, result, desktop, client));
+          return 0;
+        }
+        if (
+          options.catalog === undefined ||
+          options.inventory === undefined ||
+          options.prices === undefined ||
+          options.roster === undefined ||
+          options.port === undefined
+        ) {
+          throw new UsageError();
+        }
+        const port = setupPort(options.port);
+        validateWorkspaceScope(options.workspace ?? '', true);
+        const inputs = {
+          catalog: readJson(options.catalog),
+          inventory: readJson(options.inventory),
+          prices: readJson(options.prices),
+          evidence: options.evidence === undefined ? undefined : readJson(options.evidence),
+          acp: options.acp === undefined ? undefined : readJson(options.acp),
+        };
+        const roster = parseTeamRoster(readJson(options.roster));
+        const profiles = projectProfiles(inputs, {
+          publicCleared: options.publicCleared,
+        });
+        const teamInput = {
+          workspace: options.workspace ?? '',
+          desktop,
+          client,
+          port,
+          profiles,
+          inputs,
+          roster,
+          publicCleared: options.publicCleared,
+        };
+        const result = action === 'apply'
+          ? applyTeamWorkspace({ ...teamInput, digest: digest ?? '' })
+          : previewTeamWorkspace(teamInput);
+        if (options.json) console.log(JSON.stringify(result, null, 2));
+        else console.log(renderTeamWorkspaceText(action, result, desktop, client));
+        return 0;
+      }
+
+      if (options.roster !== undefined || options.port !== undefined || options.client !== undefined) {
+        throw new UsageError();
+      }
       if (action === 'rollback') {
         if (hasFileInput || options.publicCleared || options.full) throw new UsageError();
         const result = rollbackWorkspace(options.workspace ?? '', desktop, digest ?? '');
@@ -632,18 +744,20 @@ function runSetup(args: readonly string[]): number {
       return 0;
     }
 
+    if (options.team || options.roster !== undefined || options.client !== undefined) throw new UsageError();
+    const hasSandboxFlag = options.sandbox !== undefined || options.port !== undefined;
     if (options.demo && hasFileInput) throw new UsageError();
     if (!options.demo && (options.catalog === undefined || options.inventory === undefined || options.prices === undefined)) {
       throw new UsageError();
     }
-    if (hasSandbox && (options.sandbox === undefined || options.port === undefined)) throw new UsageError();
-    if (hasSandbox && !options.demo) throw new UsageError();
+    if (hasSandboxFlag && (options.sandbox === undefined || options.port === undefined)) throw new UsageError();
+    if (hasSandboxFlag && !options.demo) throw new UsageError();
     if (action === 'preview' && options.digest !== undefined) usageFail('digest-forbidden');
-    if (action !== 'preview' && (!options.demo || !hasSandbox || hasFileInput)) throw new UsageError();
+    if (action !== 'preview' && (!options.demo || !hasSandboxFlag || hasFileInput)) throw new UsageError();
     const digest = action === 'preview' ? undefined : validDigestArgument(options.digest);
-    const port = hasSandbox ? setupPort(options.port) : undefined;
+    const port = hasSandboxFlag ? setupPort(options.port) : undefined;
     const desktop = setupDesktop(options.desktop);
-    if (desktop !== undefined && (!options.demo || !hasSandbox || hasFileInput)) throw new UsageError();
+    if (desktop !== undefined && (!options.demo || !hasSandboxFlag || hasFileInput)) throw new UsageError();
 
     if (action === 'rollback') {
       const result = rollbackSandbox(options.sandbox ?? '', port ?? 0, digest ?? '', desktop);
@@ -666,7 +780,7 @@ function runSetup(args: readonly string[]): number {
       full: options.full,
     });
 
-    if (hasSandbox) {
+    if (hasSandboxFlag) {
       const sandboxInput = {
         root: options.sandbox ?? '',
         port: port ?? 0,
