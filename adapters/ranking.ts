@@ -50,20 +50,39 @@ function hasTimeZone(value: string): boolean {
   return /[Zz]$/.test(value) || /[+-]\d{2}:\d{2}$/.test(value);
 }
 
-export function rankingDateMs(value: string): number {
+const ISO_DATE_TIME_PARTS =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
+
+export function rankingDateNs(value: string): bigint {
   if (!isValidCheckedDate(value)) fail();
   if (value.includes('T') || value.includes('t')) {
     if (!hasTimeZone(value)) fail();
-    const time = Date.parse(value);
-    if (!Number.isFinite(time)) fail();
-    return time;
+    const match = ISO_DATE_TIME_PARTS.exec(value);
+    if (!match) fail();
+    const [, year, month, day, hour, minute, second, frac, , sign, offH, offM] = match;
+    const wholeSecMs = Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second ?? '00'}Z`);
+    if (!Number.isFinite(wholeSecMs)) fail();
+    const fracNs = frac === undefined ? 0n : BigInt(frac.padEnd(9, '0'));
+    let offsetAdjNs = 0n;
+    if (sign !== undefined) {
+      const offsetNs = (BigInt(offH) * 60n + BigInt(offM)) * 60_000_000_000n;
+      offsetAdjNs = sign === '+' ? -offsetNs : offsetNs;
+    }
+    return BigInt(wholeSecMs) * 1_000_000n + fracNs + offsetAdjNs;
   }
-  return Date.parse(`${value}T00:00:00Z`);
+  const time = Date.parse(`${value}T00:00:00Z`);
+  if (!Number.isFinite(time)) fail();
+  return BigInt(time) * 1_000_000n;
+}
+
+export function rankingDateMs(value: string): number {
+  const ns = rankingDateNs(value);
+  return Number(ns >= 0n ? ns / 1_000_000n : (ns - 999_999n) / 1_000_000n);
 }
 
 function cleanRankingDate(record: Record<string, unknown>, field: string): string {
   const value = cleanRequiredString(record, field);
-  rankingDateMs(value);
+  rankingDateNs(value);
   return value;
 }
 

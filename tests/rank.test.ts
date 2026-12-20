@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { InputError } from '../adapters/public.ts';
-import { key, parseRanking } from '../adapters/ranking.ts';
+import { key, parseRanking, rankingDateMs, rankingDateNs } from '../adapters/ranking.ts';
 import { rank } from '../src/rank.ts';
 import { CHECKS, type Check, type Group, type Role, type Status } from '../src/types.ts';
 
@@ -836,4 +836,79 @@ test('CLI rank missing input file fails without partial output or path leaks', (
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('rankingDateNs preserves nanosecond precision, offsets, pre-1970 fractions, and date-only UTC', () => {
+  const base = rankingDateNs('2026-01-10T00:00:00Z');
+  assert.equal(rankingDateNs('2026-01-10'), base);
+  assert.equal(rankingDateNs('2026-01-10T00:00:00.1Z'), base + 100_000_000n);
+  assert.equal(rankingDateNs('2026-01-10T00:00:00.123455Z'), base + 123_455_000n);
+  assert.equal(rankingDateNs('2026-01-10T00:00:00.123456Z'), base + 123_456_000n);
+  assert.equal(rankingDateNs('2026-01-10T00:00:00.123456789Z'), base + 123_456_789n);
+  assert.equal(
+    rankingDateNs('2026-01-10T05:30:00.123456789+05:30') - rankingDateNs('2026-01-10T00:00:00.123456788Z'),
+    1n,
+  );
+  assert.equal(rankingDateNs('1969-12-31T23:59:59.5Z'), -500_000_000n);
+  assert.equal(rankingDateMs('1969-12-31T23:59:59.500001Z'), -500);
+  assert.equal(rankingDateMs('2026-01-10T00:00:00.123456789Z'), Number(base / 1_000_000n) + 123);
+  assert.throws(() => rankingDateNs('2026-01-10T00:00:00.123456'), InputError);
+  assert.throws(() => rankingDateNs('2026-01-10T00:00:00.1234567890Z'), InputError);
+});
+
+test('sub-millisecond timestamps distinguish stale, future, and expiry checks exactly', () => {
+  const id = 'vendor/model:1';
+  const entry: readonly [Group, string] = ['free-private', id];
+  const make = (
+    evidenceOverride: Record<string, unknown>,
+    priceCheckedAt = '2026-01-10T00:00:00.123456Z',
+    now: number | bigint = NOW,
+  ) =>
+    rank(
+      parseFixture([entry], [priceRow('free-private', id)], [evidenceRow('free-private', id, evidenceOverride)], priceCheckedAt),
+      { role: 'lead' },
+      now,
+    ).rows[0]?.roles.lead;
+
+  const stalePrice = make({ checkedAt: '2026-01-10T00:00:00.123455Z' });
+  assert.equal(stalePrice?.status, 'research');
+  assert.deepEqual(stalePrice?.reasons, ['evidence.stale-before-price']);
+
+  const equalPrice = make({ checkedAt: '2026-01-10T00:00:00.123456Z' });
+  assert.equal(equalPrice?.status, 'qualified');
+
+  const staleResult = make({
+    checkedAt: '2026-01-10T00:00:00.123455Z',
+    roles: { lead: result({ checkedAt: '2026-01-10T00:00:00.123456Z' }) },
+  }, '2026-01-01T00:00:00Z');
+  assert.equal(staleResult?.status, 'research');
+  assert.deepEqual(staleResult?.reasons, ['evidence.stale-before-result']);
+
+  const nowMs = Date.parse('2026-02-01T00:00:00.123Z');
+  assert.equal(make({ checkedAt: '2026-02-01T00:00:00.123000001Z' }, '2026-02-01T00:00:00.123000001Z', nowMs)?.status, 'blocked');
+  assert.ok(make({ checkedAt: '2026-02-01T00:00:00.123Z' }, '2026-02-01T00:00:00.123000001Z', nowMs)?.reasons.includes('price.checked-at-future'));
+  assert.ok(make({ checkedAt: '2026-02-01T00:00:00.123000001Z' }, '2026-01-01T00:00:00Z', nowMs)?.reasons.includes('evidence.checked-at-future'));
+  assert.ok(
+    make(
+      { checkedAt: '2026-01-03T00:00:00Z', roles: { lead: result({ checkedAt: '2026-02-01T00:00:00.123000001Z' }) } },
+      '2026-01-01T00:00:00Z',
+      nowMs,
+    )?.reasons.includes('role.lead.result-future'),
+  );
+  assert.equal(make({ expiresAt: '2026-02-01T00:00:00.123000001Z' }, '2026-01-01T00:00:00Z', nowMs)?.status, 'qualified');
+  assert.ok(make({ expiresAt: '2026-02-01T00:00:00.123Z' }, '2026-01-01T00:00:00Z', nowMs)?.reasons.includes('evidence.expired'));
+
+  const nowNs = rankingDateNs('2026-02-01T00:00:00.123456Z');
+  assert.ok(make({ checkedAt: '2026-01-03T00:00:00Z' }, '2026-02-01T00:00:00.123456001Z', nowNs)?.reasons.includes('price.checked-at-future'));
+  assert.ok(make({ checkedAt: '2026-02-01T00:00:00.123456001Z' }, '2026-01-01T00:00:00Z', nowNs)?.reasons.includes('evidence.checked-at-future'));
+  assert.ok(
+    make(
+      { checkedAt: '2026-01-03T00:00:00Z', roles: { lead: result({ checkedAt: '2026-02-01T00:00:00.123456001Z' }) } },
+      '2026-01-01T00:00:00Z',
+      nowNs,
+    )?.reasons.includes('role.lead.result-future'),
+  );
+  assert.equal(make({ expiresAt: '2026-02-01T00:00:00.123456001Z' }, '2026-01-01T00:00:00Z', nowNs)?.status, 'qualified');
+  assert.ok(make({ expiresAt: '2026-02-01T00:00:00.123456Z' }, '2026-01-01T00:00:00Z', nowNs)?.reasons.includes('evidence.expired'));
+  assert.ok(make({ expiresAt: '2026-02-01T00:00:00.123455999Z' }, '2026-01-01T00:00:00Z', nowNs)?.reasons.includes('evidence.expired'));
 });
