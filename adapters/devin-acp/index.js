@@ -1,5 +1,6 @@
 const TEAM_AGENTS = ['team', 'research', 'writer', 'reviewer'];
 const MANUAL_AGENTS = ['build', 'plan'];
+const VERIFIED_VERSIONS = ['2.6.3', '2.6.6'];
 
 function blocked(kind) {
   throw new Error(kind === 'title' ? 'Blocked by ACP profile: title' : 'Blocked by ACP profile');
@@ -36,7 +37,7 @@ export default {
     const client = ctx.options.client === undefined ? 'devin-acp' : ctx.options.client;
     const base = (client === 'devin-acp' || client === 'opencode-desktop') &&
       process.env.AGENT_TRAILS_CLIENT === client &&
-      ctx.app.version === '2.6.3' &&
+      VERIFIED_VERSIONS.includes(ctx.app.version) &&
       ctx.location.directory === ctx.options.workspace;
     const teamRequested = ctx.options.teamPort !== undefined;
     const team = teamRequested ? validTeamOptions(ctx.options) : null;

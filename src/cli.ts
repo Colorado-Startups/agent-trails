@@ -436,7 +436,7 @@ Output:
 
 Desktop GROUP is one of free-private, free-public, or included-private.
 Real-input --workspace is project-scoped only (global OpenCode settings directories are always rejected) and aggregate-only.
-Activation is fail-closed: launch OpenCode 2.6.3 with AGENT_TRAILS_CLIENT=opencode-desktop or all models are removed and requests blocked.
+Activation is fail-closed: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=opencode-desktop or all models are removed and requests blocked.
 
 The preview is offline. It never writes provider configuration, verifies access, activates a model, or treats observation as entitlement.`;
 }
@@ -569,7 +569,7 @@ offline static verification only | aggregate only | no protocol run
 
 ${renderTable(['Metric', 'Value'], rows)}
 
-Activation: launch OpenCode 2.6.3 with AGENT_TRAILS_CLIENT=opencode-desktop; unmarked launches fail closed (all models removed).
+Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=opencode-desktop; unmarked launches fail closed (all models removed).
 Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, and paths.`;
 }
 

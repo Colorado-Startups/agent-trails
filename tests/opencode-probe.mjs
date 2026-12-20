@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { probeTeam } from './team-probe.mjs';
 
 const binary = '/Applications/OpenCode.app/Contents/Resources/opencode-cli';
+const VERIFIED_VERSIONS = ['2.6.3', '2.6.6'];
+const installedVersion = readFileSync(`${binary}.version`, 'utf8').trim();
 const plugin = realpathSync(fileURLToPath(new URL('../adapters/devin-acp', import.meta.url)));
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const profiles = {
@@ -316,7 +318,7 @@ async function desktopTeamConnect(root) {
 if (process.argv.includes('--team')) {
   const teamRoot = temporary();
   try {
-    assert.equal(readFileSync(`${binary}.version`, 'utf8').trim(), '2.6.3');
+    assert.ok(VERIFIED_VERSIONS.includes(installedVersion), `unsupported OpenCode version: ${installedVersion}`);
     await probeTeam({ root: teamRoot, client: 'opencode-desktop', connect: () => desktopTeamConnect(teamRoot) });
   } catch (error) {
     console.error(`Team Desktop probe failed (${error.code ?? error.name})`);
@@ -327,7 +329,7 @@ if (process.argv.includes('--team')) {
     rmSync(teamRoot, { recursive: true, force: true });
   }
 } else try {
-  assert.equal(readFileSync(`${binary}.version`, 'utf8').trim(), '2.6.3');
+  assert.ok(VERIFIED_VERSIONS.includes(installedVersion), `unsupported OpenCode version: ${installedVersion}`);
   const home = temporary();
   writeFileSync(join(home, 'models.json'), '{}');
   const a = await project('synthetic-cedar', 'free-private');

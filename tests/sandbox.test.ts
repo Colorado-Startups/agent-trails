@@ -200,7 +200,7 @@ type Plugin = { setup: (ctx: PluginContext) => Promise<void> };
 
 const plugin = (await import(pathToFileURL(join(root, 'adapters', 'devin-acp', 'index.js')).href)).default as Plugin;
 
-async function pluginHarness(options: { workspace?: string; location?: string; client?: string; optionClient?: string } = {}) {
+async function pluginHarness(options: { workspace?: string; location?: string; client?: string; optionClient?: string; version?: string } = {}) {
   const workspace = options.workspace ?? join(root, 'sandbox-workspace');
   const location = options.location ?? workspace;
   const choices = [
@@ -225,7 +225,7 @@ async function pluginHarness(options: { workspace?: string; location?: string; c
   else process.env.AGENT_TRAILS_CLIENT = options.client;
   try {
     await plugin.setup({
-      app: { version: '2.6.3' },
+      app: { version: options.version ?? '2.6.3' },
       location: { directory: location },
       options: { workspace, choices, ...(options.optionClient === undefined ? {} : { client: options.optionClient }) },
       model: {
@@ -308,4 +308,14 @@ test('plugin accepts the desktop client only when both scoped config and environ
   assert.throws(() => missingOption.handler(request()), /Blocked by ACP profile/);
   const mismatchedEnvironment = await pluginHarness({ client: 'devin-acp', optionClient: 'opencode-desktop' });
   assert.throws(() => mismatchedEnvironment.handler(request()), /Blocked by ACP profile/);
+
+  const verified266 = await pluginHarness({ version: '2.6.6' });
+  const event266 = request();
+  verified266.handler(event266);
+  assert.equal(event266.headers['x-agent-trails-kind'], 'primary');
+  assert.deepEqual(verified266.removed, ['other-vendor/model-x']);
+
+  const unverified267 = await pluginHarness({ version: '2.6.7' });
+  assert.throws(() => unverified267.handler(request()), /Blocked by ACP profile/);
+  assert.deepEqual(unverified267.removed, ['example-vendor/model-a', 'other-vendor/model-x']);
 });
