@@ -200,7 +200,7 @@ async function teamHarness(options: Record<string, unknown> = {}, env = 'devin-a
   else process.env.AGENT_TRAILS_CLIENT = env;
   try {
     await plugin.setup({
-      app: { version: '2.6.3' },
+      app: { version: '2.6.6' },
       location: { directory: workspace },
       options: {
         workspace,

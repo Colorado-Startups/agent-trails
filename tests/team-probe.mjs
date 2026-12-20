@@ -1,4 +1,4 @@
-// Shared synthetic Team probe scenarios for both bundled 2.6.3 clients.
+// Shared synthetic Team probe scenarios for both bundled verified 2.6.3 / 2.6.6 clients.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

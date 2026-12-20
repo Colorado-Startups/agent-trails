@@ -13,6 +13,8 @@ import { probeTeam } from './team-probe.mjs';
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const plugin = realpathSync(fileURLToPath(new URL('../adapters/', import.meta.url))) + '/devin-acp';
 const binary = '/Applications/OpenCode.app/Contents/Resources/opencode-cli';
+const VERIFIED_VERSIONS = ['2.6.3', '2.6.6'];
+const installedVersion = readFileSync(`${binary}.version`, 'utf8').trim();
 const fixtures = [
   ['free-private', 'example-model', 'Example Model', 'medium'],
   ['free-public', 'public/model:2.0', 'Public Model', 'high'],
@@ -167,7 +169,7 @@ async function exercise([group, id, label, effort]) {
   const base = { cwd: workspace, mcpServers: [] };
   try {
     const init = await acp.rpc('initialize', { protocolVersion: 1, clientCapabilities: {} });
-    assert.equal(init.agentInfo.version, '2.6.3');
+    assert.equal(init.agentInfo.version, installedVersion);
     const session = await acp.rpc('session/new', base);
     const { sessionId } = session;
     const set = (configId, value, denied) =>
@@ -218,7 +220,7 @@ async function acpTeamConnect(port) {
   const acp = client('team', true, port);
   try {
     const init = await acp.rpc('initialize', { protocolVersion: 1, clientCapabilities: {} });
-    assert.equal(init.agentInfo.version, '2.6.3');
+    assert.equal(init.agentInfo.version, installedVersion);
   } catch (error) {
     await acp.stop().catch(() => {});
     throw error;
@@ -269,7 +271,7 @@ function configOption(result, id) {
 
 if (process.argv.includes('--team')) {
   try {
-    assert.equal(readFileSync(`${binary}.version`, 'utf8').trim(), '2.6.3');
+    assert.ok(VERIFIED_VERSIONS.includes(installedVersion), `unsupported OpenCode version: ${installedVersion}`);
     await probeTeam({ root, client: 'devin-acp', connect: acpTeamConnect });
   } catch (error) {
     console.error(`Team ACP probe failed (${error.code ?? error.name})`);
@@ -280,7 +282,7 @@ if (process.argv.includes('--team')) {
     rmSync(root, { recursive: true, force: true });
   }
 } else try {
-  assert.equal(readFileSync(`${binary}.version`, 'utf8').trim(), '2.6.3');
+  assert.ok(VERIFIED_VERSIONS.includes(installedVersion), `unsupported OpenCode version: ${installedVersion}`);
   recorder.listen(0, '127.0.0.1');
   await once(recorder, 'listening');
   mkdirSync(workspace);

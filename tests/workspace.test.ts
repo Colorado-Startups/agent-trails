@@ -516,36 +516,45 @@ test('installed workspace plugin allows exact marked client scope and fails clos
       return { removed, handler };
     }
 
-    const ok = await runPlugin('opencode-desktop', '2.6.3', realpathSync(ws.path));
-    assert.deepEqual(ok.removed, ['delta-vendor/private-only', 'other-vendor/x']);
-    const allowedBuild: PluginEvent = {
+    for (const version of ['2.6.3', '2.6.6']) {
+      const ok = await runPlugin('opencode-desktop', version, realpathSync(ws.path));
+      assert.deepEqual(ok.removed, ['delta-vendor/private-only', 'other-vendor/x']);
+      const allowedBuild: PluginEvent = {
+        kind: 'primary',
+        agent: 'build',
+        model: { providerID: 'alpha-vendor', id: 'model-one', variant: 'medium' },
+        headers: {},
+      };
+      ok.handler(allowedBuild);
+      assert.equal(allowedBuild.headers['x-agent-trails-kind'], 'primary');
+      assert.equal(allowedBuild.headers['x-agent-trails-agent'], 'build');
+
+      const allowedPlan: PluginEvent = {
+        kind: 'primary',
+        agent: 'plan',
+        model: { providerID: 'beta-vendor', id: 'model-two' },
+        headers: {},
+      };
+      ok.handler(allowedPlan);
+      assert.equal(allowedPlan.headers['x-agent-trails-agent'], 'plan');
+
+      assert.throws(() => ok.handler({ ...allowedBuild, kind: 'title', headers: {} }), /Blocked by ACP profile: title/);
+      assert.throws(() => ok.handler({ ...allowedBuild, kind: 'subagent', headers: {} }), /Blocked by ACP profile/);
+      assert.throws(() => ok.handler({ ...allowedBuild, model: { providerID: 'alpha-vendor', id: 'model-one', variant: 'high' }, headers: {} }), /Blocked by ACP profile/);
+      assert.throws(() => ok.handler({ ...allowedBuild, model: { providerID: 'delta-vendor', id: 'private-only', variant: 'medium' }, headers: {} }), /Blocked by ACP profile/);
+    }
+
+    const sampleBuild: PluginEvent = {
       kind: 'primary',
       agent: 'build',
       model: { providerID: 'alpha-vendor', id: 'model-one', variant: 'medium' },
       headers: {},
     };
-    ok.handler(allowedBuild);
-    assert.equal(allowedBuild.headers['x-agent-trails-kind'], 'primary');
-    assert.equal(allowedBuild.headers['x-agent-trails-agent'], 'build');
-
-    const allowedPlan: PluginEvent = {
-      kind: 'primary',
-      agent: 'plan',
-      model: { providerID: 'beta-vendor', id: 'model-two' },
-      headers: {},
-    };
-    ok.handler(allowedPlan);
-    assert.equal(allowedPlan.headers['x-agent-trails-agent'], 'plan');
-
-    assert.throws(() => ok.handler({ ...allowedBuild, kind: 'title', headers: {} }), /Blocked by ACP profile: title/);
-    assert.throws(() => ok.handler({ ...allowedBuild, kind: 'subagent', headers: {} }), /Blocked by ACP profile/);
-    assert.throws(() => ok.handler({ ...allowedBuild, model: { providerID: 'alpha-vendor', id: 'model-one', variant: 'high' }, headers: {} }), /Blocked by ACP profile/);
-    assert.throws(() => ok.handler({ ...allowedBuild, model: { providerID: 'delta-vendor', id: 'private-only', variant: 'medium' }, headers: {} }), /Blocked by ACP profile/);
-
     for (const [envClient, version, directory] of [
-      [undefined, '2.6.3', realpathSync(ws.path)],
-      ['opencode-desktop', '2.6.3', inputsDir.path],
+      [undefined, '2.6.6', realpathSync(ws.path)],
+      ['opencode-desktop', '2.6.6', inputsDir.path],
       ['opencode-desktop', '2.6.4', realpathSync(ws.path)],
+      ['opencode-desktop', '2.6.7', realpathSync(ws.path)],
     ] as const) {
       const closed = await runPlugin(envClient, version, directory);
       assert.deepEqual(closed.removed, [
@@ -554,7 +563,7 @@ test('installed workspace plugin allows exact marked client scope and fails clos
         'delta-vendor/private-only',
         'other-vendor/x',
       ]);
-      assert.throws(() => closed.handler({ ...allowedBuild, headers: {} }), /Blocked by ACP profile/);
+      assert.throws(() => closed.handler({ ...sampleBuild, headers: {} }), /Blocked by ACP profile/);
     }
   } finally {
     if (priorClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;

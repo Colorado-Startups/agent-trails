@@ -86,7 +86,7 @@ The sandbox rejects non-demo input, non-synthetic providers, profile blockers, u
 | --- | --- |
 | Target scope | Requires an existing non-symlink directory owned by the current user with no group/other permission bits (`0700` or stricter); rejects root and home directories |
 | Global settings guard | Unconditionally rejects real OpenCode global settings directories (`~/.config/opencode`, `~/.opencode`, `~/Library/Application Support/opencode`, `$XDG_CONFIG_HOME/opencode`, and children) because project-scoped `opencode.json` binds the plugin to one workspace directory and would block models in other projects |
-| Activation (fail-closed) | OpenCode `2.6.3` must be launched with `AGENT_TRAILS_CLIENT=opencode-desktop` for the scoped workspace config; unmarked Desktop launches intentionally fail closed by removing all models and blocking all requests so unmanaged launches cannot bypass profile scope |
+| Activation (fail-closed) | OpenCode `2.6.3` or `2.6.6` must be launched with `AGENT_TRAILS_CLIENT=opencode-desktop` for the scoped workspace config; unmarked Desktop launches intentionally fail closed by removing all models and blocking all requests so unmanaged launches cannot bypass profile scope |
 | Policy & plugin | Denies `provider.use`, `mcp.use`, and `websearch.use`, allows only verified providers from the chosen group, sets `update: "disable"`, and pins `adapters/devin-acp/` by SHA-256 with `client: "opencode-desktop"` |
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
 | Overrides & undo | Rejects `opencode.jsonc`, `.opencode`, unmanaged `opencode.json`, and `OPENCODE_*CONFIG*` environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity and group match |
@@ -103,7 +103,7 @@ The sandbox rejects non-demo input, non-synthetic providers, profile blockers, u
 | Default effort | Unchanged default effort stays blocked until an explicit qualified effort is selected |
 | Undo | One-step undo only, scoped by the receipt inside the same private workspace |
 | Probe | `node tests/opencode-probe.mjs` runs two projects on one isolated macOS Desktop backend, with separate loopback recorders |
-| Expected diagnostic | On OpenCode 2.6.3, the synthetic loopback probe passes profile switch, reload, restart, session checks and rollback with 15 allowed requests and 0 prohibited requests. |
+| Expected diagnostic | On OpenCode 2.6.3 or 2.6.6, the synthetic loopback probe passes profile switch, reload, restart, session checks and rollback with 15 allowed requests and 0 prohibited requests. |
 | Native proof | Not established. The probe sets `AGENT_TRAILS_CLIENT=opencode-desktop` only in its test process and does not test the native picker, favorites, or UI behavior. |
 | Scope | Synthetic loopback fixtures only, never a real project or provider. |
 
@@ -123,7 +123,7 @@ For `group=free-public`, add `--public-cleared` to the preview and apply command
 
 ## Synthetic Team handoffs
 
-| Run from the repository root | Scope on OpenCode 2.6.3 |
+| Run from the repository root | Scope on OpenCode 2.6.3 or 2.6.6 |
 | --- | --- |
 | `node tests/desktop-probe.mjs --team` | Devin ACP protocol, not the native picker |
 | `node tests/opencode-probe.mjs --team` | OpenCode Desktop backend, not the native UI |

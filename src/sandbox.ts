@@ -55,7 +55,7 @@ export type WorkspaceInput = {
   publicCleared: boolean;
 };
 
-const PLUGIN_DIGEST = 'c80e3eabdd7d47a9927052fc1b96c5e08bcbf7046403b2897fdd5fa783f7d097';
+const PLUGIN_DIGEST = '5782f251b4a5bca6d3505a13a65fde086627e3cc74ba7e54bd14121e9b7a6354';
 const EXAMPLE_PROVIDER = 'example-vendor';
 const EXAMPLE_PREFIX = `${EXAMPLE_PROVIDER}/`;
 const OVERRIDES = ['opencode.json', 'opencode.jsonc', '.opencode'] as const;
