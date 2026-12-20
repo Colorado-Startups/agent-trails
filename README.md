@@ -91,6 +91,24 @@ The sandbox rejects non-demo input, non-synthetic providers, profile blockers, u
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
 | Overrides & undo | Rejects `opencode.jsonc`, `.opencode`, unmanaged `opencode.json`, and `OPENCODE_*CONFIG*` environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity and group match |
 
+## Opt-in real-input Devin Desktop ACP profiles
+
+| Mode | Command pattern | Writes | Proof boundary |
+| --- | --- | --- | --- |
+| ACP preview | `node src/cli.ts setup preview --acp-dir DIR --workspace DIR [--group GROUP] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]` | None | Aggregate counts and digest only (blocked profiles fail closed) |
+| ACP apply | `node src/cli.ts setup apply --acp-dir DIR --workspace DIR [--group GROUP] --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]` | `DIR/acp-*.json` (`0600`) and receipt | Static verification of mode `0600`, least-privilege policies, absence of `providers`, and plugin SHA-256 |
+| ACP rollback | `node src/cli.ts setup rollback --acp-dir DIR [--group GROUP] --digest HEX [--json]` | Restores the recorded prior state | Receipt-bound, client-checked, group-checked one-step undo |
+
+| Contract | Meaning |
+| --- | --- |
+| Target scope | Requires existing non-symlink `DIR` and `--workspace` owned by the current user with no group/other permission bits (`0700` or stricter); rejects root and home directories |
+| Global settings guard | Unconditionally rejects global OpenCode, Devin, and Windsurf directories (`~/.config/opencode`, `~/.opencode`, `~/Library/Application Support/opencode`, `$XDG_CONFIG_HOME/opencode`, `~/.windsurf`, `~/.devin`, `~/Library/Application Support/Devin`, `~/Library/Application Support/Windsurf`, and children) |
+| Group selection | Omitting `--group` targets all three `acp-{free-private,free-public,included-private}.json` files atomically and fails closed if any group is blocked; passing `--group GROUP` targets only `acp-GROUP.json` with an isolated receipt (`.agent-trails-acp-GROUP.json`) |
+| Least-privilege policies | Denies `provider.use`, `mcp.use`, and `websearch.use`, allows only verified providers from the group, sets `update: "disable"`, omits any `providers` block, and pins `adapters/devin-acp/` by SHA-256 with `client: "devin-acp"` |
+| Activation (fail-closed) | OpenCode `2.6.3` or `2.6.6` must be launched with `AGENT_TRAILS_CLIENT=devin-acp` for the scoped workspace; unmarked launches fail closed by removing all models and blocking all requests |
+| Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
+| Overrides & undo | Rejects `opencode.json`, `opencode.jsonc`, `.opencode`, unmanaged `acp-*.json`, and `OPENCODE_*CONFIG*` env overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity, `client: "devin-acp"`, and group match |
+
 ### Real-input Team workspace
 
 | Mode | Command pattern | Writes | Proof boundary |

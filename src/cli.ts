@@ -7,17 +7,23 @@ import { assembleCatalogDetailed, type CatalogSection } from './catalog.ts';
 import { rank, type RankOutput } from './rank.ts';
 import { projectProfiles, type Profile } from './setup.ts';
 import {
+  applyAcpProfiles,
   applySandbox,
   applyTeamWorkspace,
   applyWorkspace,
+  previewAcpProfiles,
   previewSandbox,
   previewTeamWorkspace,
   previewWorkspace,
+  rollbackAcpProfiles,
   rollbackSandbox,
   rollbackTeamWorkspace,
   rollbackWorkspace,
   SandboxError,
+  validateAcpDirScope,
+  validateAcpWorkspaceScope,
   validateWorkspaceScope,
+  type AcpProfilesPreview,
   type SandboxApplyResult,
   type SandboxRollbackResult,
   type TeamClient,
@@ -364,6 +370,8 @@ type SetupCliOptions = {
   prices?: string;
   evidence?: string;
   acp?: string;
+  acpDir?: string;
+  group?: string;
   roster?: string;
   client?: string;
   sandbox?: string;
@@ -374,7 +382,7 @@ type SetupCliOptions = {
 };
 
 const SETUP_BOOLEAN_FLAGS = new Set(['help', 'json', 'demo', 'public-cleared', 'full', 'team']);
-const SETUP_STRING_FLAGS = new Set(['catalog', 'inventory', 'prices', 'evidence', 'acp', 'roster', 'client', 'sandbox', 'workspace', 'port', 'digest', 'desktop']);
+const SETUP_STRING_FLAGS = new Set(['catalog', 'inventory', 'prices', 'evidence', 'acp', 'acp-dir', 'group', 'roster', 'client', 'sandbox', 'workspace', 'port', 'digest', 'desktop']);
 
 function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
   const options: SetupCliOptions = {
@@ -423,6 +431,8 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
     if (flag === 'prices') options.prices = value;
     if (flag === 'evidence') options.evidence = value;
     if (flag === 'acp') options.acp = value;
+    if (flag === 'acp-dir') options.acpDir = value;
+    if (flag === 'group') options.group = value;
     if (flag === 'roster') options.roster = value;
     if (flag === 'client') options.client = value;
     if (flag === 'sandbox') options.sandbox = value;
@@ -448,14 +458,18 @@ Usage:
   node src/cli.ts setup preview --desktop GROUP --workspace DIR --team --roster FILE --port N [--client CLIENT] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]
   node src/cli.ts setup apply --desktop GROUP --workspace DIR --team --roster FILE --port N [--client CLIENT] --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]
   node src/cli.ts setup rollback --desktop GROUP --workspace DIR --team [--client CLIENT] --digest HEX [--json]
+  node src/cli.ts setup preview --acp-dir DIR --workspace DIR [--group GROUP] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
+  node src/cli.ts setup apply --acp-dir DIR --workspace DIR [--group GROUP] --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
+  node src/cli.ts setup rollback --acp-dir DIR [--group GROUP] --digest HEX [--json]
 
 Output:
   --json            Emit JSON. Real-input output remains aggregate and redacts model identifiers
   --help            Show this help
 
-Desktop GROUP is one of free-private, free-public, or included-private.
+Desktop GROUP and ACP --group are one of free-private, free-public, or included-private.
 Team CLIENT is opencode-desktop (default) or devin-acp.
 Real-input --workspace is project-scoped only (global OpenCode settings directories are always rejected) and aggregate-only.
+Real-input --acp-dir writes acp-*.json profiles with least-privilege policies, mode 0600, no providers block, and client devin-acp; global OpenCode, Devin, and Windsurf directories are always rejected.
 Activation is fail-closed: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT matching CLIENT or all models are removed and requests blocked.
 
 The preview is offline. It never writes provider configuration, verifies access, activates a model, or treats observation as entitlement.`;
@@ -556,6 +570,12 @@ function setupDesktop(value: string | undefined): Group | undefined {
   return value as Group;
 }
 
+function setupGroup(value: string | undefined): Group | undefined {
+  if (value === undefined) return undefined;
+  if (!INVENTORY_GROUPS.includes(value as Group)) usageFail('group-invalid');
+  return value as Group;
+}
+
 function setupClient(value: string | undefined): TeamClient {
   if (value === undefined) return 'opencode-desktop';
   if (value !== 'opencode-desktop' && value !== 'devin-acp') usageFail('client-invalid');
@@ -633,6 +653,43 @@ Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=${client}; u
 Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, families, pools, and paths.`;
 }
 
+function renderAcpProfilesText(
+  action: string,
+  value: AcpProfilesPreview | SandboxApplyResult | SandboxRollbackResult,
+  group?: Group,
+): string {
+  const rows: string[][] = [['client', 'devin-acp'], ['scope', group ?? 'all']];
+  if ('mode' in value) {
+    rows.push(['digest', value.digest]);
+    rows.push(['groups', String(value.totals.groups)]);
+    rows.push(['choices', String(value.totals.choices)]);
+    rows.push(['providers', String(value.totals.providers)]);
+    rows.push(['defaults', String(value.totals.defaults)]);
+    rows.push(['blocked', String(value.totals.blocked)]);
+    for (const entry of value.groups) {
+      rows.push([
+        `group.${entry.group}`,
+        `choices=${entry.choices} providers=${entry.providers} default=${entry.hasDefault ? 'yes' : 'no'} blockers=${entry.blockers.length}`,
+      ]);
+    }
+    for (const change of value.changes) {
+      rows.push([`change.${change.group}`, `${change.action} (${change.changedFields} fields)`]);
+    }
+  } else if ('verified' in value) {
+    rows.push(['digest', value.digest ?? '(none)']);
+    rows.push(['verified', value.verified ? 'yes' : 'no']);
+  } else {
+    rows.push(['restored', value.restored ? 'yes' : 'no']);
+  }
+  return `Agent Trails Devin Desktop ACP profiles ${action}
+offline static verification only | aggregate only | no protocol run
+
+${renderTable(['Metric', 'Value'], rows)}
+
+Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=devin-acp; unmarked launches fail closed (all models removed).
+Privacy note: real-input ACP profile output is aggregate only and omits model identifiers, provider names, labels, and paths.`;
+}
+
 function runSetup(args: readonly string[]): number {
   try {
     const action = args[0];
@@ -647,7 +704,69 @@ function runSetup(args: readonly string[]): number {
     const fileValues = [options.catalog, options.inventory, options.prices, options.evidence, options.acp];
     const hasFileInput = fileValues.some((value) => value !== undefined);
     const hasSandbox = options.sandbox !== undefined;
+    const hasAcpDir = options.acpDir !== undefined;
     const hasWorkspace = options.workspace !== undefined;
+    if (hasAcpDir) {
+      if (
+        options.demo ||
+        hasSandbox ||
+        options.desktop !== undefined ||
+        options.team ||
+        options.roster !== undefined ||
+        options.port !== undefined ||
+        options.client !== undefined
+      ) {
+        throw new UsageError();
+      }
+      const group = setupGroup(options.group);
+      if (action === 'preview' && options.digest !== undefined) usageFail('digest-forbidden');
+      const digest = action === 'preview' ? undefined : validDigestArgument(options.digest);
+      if (action === 'rollback') {
+        if (hasFileInput || hasWorkspace || options.publicCleared || options.full) throw new UsageError();
+        const result = rollbackAcpProfiles(options.acpDir ?? '', digest ?? '', group);
+        if (options.json) console.log(JSON.stringify(result, null, 2));
+        else console.log(renderAcpProfilesText(action, result, group));
+        return 0;
+      }
+      if (
+        options.workspace === undefined ||
+        options.catalog === undefined ||
+        options.inventory === undefined ||
+        options.prices === undefined
+      ) {
+        throw new UsageError();
+      }
+      validateAcpDirScope(options.acpDir ?? '', true);
+      validateAcpWorkspaceScope(options.workspace, true);
+      const inputs = {
+        catalog: readJson(options.catalog),
+        inventory: readJson(options.inventory),
+        prices: readJson(options.prices),
+        evidence: options.evidence === undefined ? undefined : readJson(options.evidence),
+        acp: options.acp === undefined ? undefined : readJson(options.acp),
+      };
+      const profiles = projectProfiles(inputs, {
+        publicCleared: options.publicCleared,
+        full: options.full,
+      });
+      const acpInput = {
+        acpDir: options.acpDir ?? '',
+        workspace: options.workspace,
+        group,
+        profiles,
+        inputs,
+        full: options.full,
+        publicCleared: options.publicCleared,
+      };
+      const result = action === 'apply'
+        ? applyAcpProfiles({ ...acpInput, digest: digest ?? '' })
+        : previewAcpProfiles(acpInput);
+      if (options.json) console.log(JSON.stringify(result, null, 2));
+      else console.log(renderAcpProfilesText(action, result, group));
+      return 0;
+    }
+
+    if (options.group !== undefined) throw new UsageError();
     if (hasWorkspace) {
       if (options.demo || hasSandbox) throw new UsageError();
       const desktop = setupDesktop(options.desktop);
