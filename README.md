@@ -109,6 +109,21 @@ The roster file is `{ "version": 1, "workers": [...] }` where each worker has ex
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, families, pools, and paths |
 | Rollback isolation | Ordinary rollback cannot undo a team workspace, and team rollback requires matching `group`, `client`, and team mode |
 
+### Real-input Team run
+
+| Mode | Command pattern | Writes | Proof boundary |
+| --- | --- | --- | --- |
+| Team run | `node src/cli.ts team run --desktop GROUP --workspace DIR --roster FILE --intent simple\|research\|change --prompt TEXT [--test-cmd CMD] [--client opencode-desktop\|devin-acp] [--timeout-ms N] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]` | Scoped `DIR/opencode.json` for the run duration, rolled back in `finally` | Aggregate trace, step count, `$0` cost check, gate counters, and rollback status |
+
+| Contract | Meaning |
+| --- | --- |
+| Loopback gate | Starts `createTeamGate(0)` on `127.0.0.1`, applies the team workspace with the bound port, and closes the gate before rollback |
+| Fresh primary sessions | Runs `opencode run --standalone --archived --session <id> --agent <agent> --model <model> --format json` per handoff on verified OpenCode `2.6.3` or `2.6.6` with `AGENT_TRAILS_CLIENT` matching `--client`; appends `#<effort>` only for non-default effort |
+| Bounded host test | Optional `--test-cmd` (allowed only on `--intent change`) is tokenized without a shell, rejects unquoted shell metacharacters, strips `OPENCODE_*` and `AGENT_TRAILS_CLIENT`, limits stdout and stderr volume (aborts past 64 KiB), and stops before review on failure |
+| Strict zero-cost abort | Every `step_finish` event must report finite numeric `cost === 0`; any nonzero, null, or missing cost disarms the gate, terminates the child process immediately, and exits with `status: "stopped"` and `reason: "nonzero-cost"` |
+| Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, families, pools, prompts, test commands, and paths |
+| Guaranteed rollback | Restores prior workspace state via `rollbackTeamWorkspace` inside `finally`, including on errors, failed checks, cost aborts, and `SIGINT`/`SIGTERM` |
+
 ## OpenCode Desktop synthetic workspace
 
 | Boundary | Contract |
