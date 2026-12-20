@@ -451,7 +451,7 @@ test('strict target validation rejects symlinks, insecure modes, global dirs, ov
     const plainFile = join(fixtures.path, 'not-a-dir');
     writeFileSync(plainFile, 'x');
 
-    for (const badDir of [linkDir, `${linkDir}/`, `${linkDir}/.`, `${linkDir}/./`, plainFile, join(fixtures.path, 'missing'), looseDir.path, '/', fakeHome.path]) {
+    for (const badDir of [linkDir, `${linkDir}/`, `${linkDir}///`, `${linkDir}/.`, `${linkDir}/./`, plainFile, join(fixtures.path, 'missing'), looseDir.path, '/', fakeHome.path]) {
       const res = cli(
         ['setup', 'preview', '--acp-dir', badDir, '--workspace', workspace.path, ...flags, '--group', 'included-private'],
         { HOME: fakeHome.path },
@@ -463,7 +463,7 @@ test('strict target validation rejects symlinks, insecure modes, global dirs, ov
     // Symlinked workspace (including trailing slash and dot) is rejected.
     const wsLink = join(fixtures.path, 'ws-link');
     symlinkSync(workspace.path, wsLink, 'dir');
-    for (const badWs of [wsLink, `${wsLink}/`, `${wsLink}/.`, `${wsLink}/./`]) {
+    for (const badWs of [wsLink, `${wsLink}/`, `${wsLink}///`, `${wsLink}/.`, `${wsLink}/./`]) {
       const res = cli(['setup', 'preview', '--acp-dir', acpDir.path, '--workspace', badWs, ...flags, '--group', 'included-private']);
       assert.equal(res.status, 1, badWs);
       assert.equal(res.stderr.trim(), 'error: sandbox invalid-workspace', badWs);
@@ -625,5 +625,33 @@ test('CLI argument matrix rejects conflicting or invalid --acp-dir and --group f
   } finally {
     acpDir.cleanup();
     workspace.cleanup();
+  }
+});
+
+test('validateWorkspaceScope preserves non-NUL control-char workspace rollback compatibility while ACP scope rejects it', () => {
+  const fixtures = makeTempDir('agent-trails-acp-fix-');
+  const acpDir = makeTempDir('agent-trails-acp-dir-');
+  const tabParent = makeTempDir('agent-trails-acp-tab-');
+  const tabWs = join(tabParent.path, 'ws\tname');
+  mkdirSync(tabWs, { mode: 0o700 });
+  chmodSync(tabWs, 0o700);
+  try {
+    const { flags } = writeFixtures(fixtures.path, ALL_THREE);
+    const acpRes = cli(['setup', 'preview', '--acp-dir', acpDir.path, '--workspace', tabWs, ...flags, '--group', 'included-private']);
+    assert.equal(acpRes.status, 1);
+    assert.equal(acpRes.stderr.trim(), 'error: sandbox invalid-workspace');
+
+    const desktopPreview = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', tabWs, ...flags, '--json']);
+    assert.equal(desktopPreview.status, 0, desktopPreview.stderr);
+    const digest = (JSON.parse(desktopPreview.stdout) as { digest: string }).digest;
+    const desktopApply = cli(['setup', 'apply', '--desktop', 'included-private', '--workspace', tabWs, ...flags, '--digest', digest, '--json']);
+    assert.equal(desktopApply.status, 0, desktopApply.stderr);
+    const desktopRollback = cli(['setup', 'rollback', '--desktop', 'included-private', '--workspace', tabWs, '--digest', digest, '--json']);
+    assert.equal(desktopRollback.status, 0, desktopRollback.stderr);
+    assert.deepEqual(JSON.parse(desktopRollback.stdout), { restored: true });
+  } finally {
+    fixtures.cleanup();
+    acpDir.cleanup();
+    tabParent.cleanup();
   }
 });

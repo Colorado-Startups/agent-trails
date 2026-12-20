@@ -716,7 +716,7 @@ function stripTrailingDirSyntax(targetPath: string): string {
 }
 
 export function validateWorkspaceScope(workspace: string, checkOverrides = true): string {
-  if (typeof workspace !== 'string' || workspace.length === 0 || CONTROL_CHARS.test(workspace)) fail('invalid-workspace');
+  if (typeof workspace !== 'string' || workspace.length === 0 || workspace.includes('\0')) fail('invalid-workspace');
   const trimmed = stripTrailingDirSyntax(workspace);
   let direct;
   try {
@@ -1116,6 +1116,7 @@ export function validateAcpDirScope(acpDir: string, checkOverrides = true): stri
 }
 
 export function validateAcpWorkspaceScope(workspace: string, checkOverrides = true): string {
+  if (typeof workspace !== 'string' || workspace.length === 0 || CONTROL_CHARS.test(workspace)) fail('invalid-workspace');
   const canonical = validateWorkspaceScope(workspace, false);
   if (isUnsafeAcpGlobalPath(canonical)) fail('global-settings-forbidden');
   if (checkOverrides) {
