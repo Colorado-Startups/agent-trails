@@ -556,8 +556,8 @@ function resolvePathDeep(targetPath: string): string {
 }
 
 function isSameOrChild(target: string, base: string): boolean {
-  const normTarget = process.platform === 'darwin' ? target.normalize('NFC').toLowerCase() : target.normalize('NFC');
-  const normBase = process.platform === 'darwin' ? base.normalize('NFC').toLowerCase() : base.normalize('NFC');
+  const normTarget = process.platform === 'darwin' ? target.normalize('NFC').toLowerCase() : target;
+  const normBase = process.platform === 'darwin' ? base.normalize('NFC').toLowerCase() : base;
   return normTarget === normBase || normTarget.startsWith(`${normBase}${sep}`);
 }
 
