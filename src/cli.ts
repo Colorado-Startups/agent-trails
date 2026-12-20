@@ -6,7 +6,18 @@ import { parseRanking } from '../adapters/ranking.ts';
 import { assembleCatalogDetailed, type CatalogSection } from './catalog.ts';
 import { rank, type RankOutput } from './rank.ts';
 import { projectProfiles, type Profile } from './setup.ts';
-import { applySandbox, previewSandbox, rollbackSandbox, SandboxError } from './sandbox.ts';
+import {
+  applySandbox,
+  applyWorkspace,
+  previewSandbox,
+  previewWorkspace,
+  rollbackSandbox,
+  rollbackWorkspace,
+  SandboxError,
+  type SandboxApplyResult,
+  type SandboxRollbackResult,
+  type WorkspacePreview,
+} from './sandbox.ts';
 import { TransactionError } from './transaction.ts';
 import { ROLES, type Catalog, type Group, type Listing, type Role, type Status } from './types.ts';
 
@@ -337,22 +348,31 @@ type SetupCliOptions = {
   demo: boolean;
   publicCleared: boolean;
   full: boolean;
+  allowGlobalSettings: boolean;
   catalog?: string;
   inventory?: string;
   prices?: string;
   evidence?: string;
   acp?: string;
   sandbox?: string;
+  workspace?: string;
   port?: string;
   digest?: string;
   desktop?: string;
 };
 
-const SETUP_BOOLEAN_FLAGS = new Set(['help', 'json', 'demo', 'public-cleared', 'full']);
-const SETUP_STRING_FLAGS = new Set(['catalog', 'inventory', 'prices', 'evidence', 'acp', 'sandbox', 'port', 'digest', 'desktop']);
+const SETUP_BOOLEAN_FLAGS = new Set(['help', 'json', 'demo', 'public-cleared', 'full', 'allow-global-settings']);
+const SETUP_STRING_FLAGS = new Set(['catalog', 'inventory', 'prices', 'evidence', 'acp', 'sandbox', 'workspace', 'port', 'digest', 'desktop']);
 
 function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
-  const options: SetupCliOptions = { help: false, json: false, demo: false, publicCleared: false, full: false };
+  const options: SetupCliOptions = {
+    help: false,
+    json: false,
+    demo: false,
+    publicCleared: false,
+    full: false,
+    allowGlobalSettings: false,
+  };
   const seen = new Set<string>();
 
   for (let index = 0; index < args.length; index += 1) {
@@ -370,6 +390,7 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
       if (flag === 'demo') options.demo = true;
       if (flag === 'public-cleared') options.publicCleared = true;
       if (flag === 'full') options.full = true;
+      if (flag === 'allow-global-settings') options.allowGlobalSettings = true;
       continue;
     }
 
@@ -391,6 +412,7 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
     if (flag === 'evidence') options.evidence = value;
     if (flag === 'acp') options.acp = value;
     if (flag === 'sandbox') options.sandbox = value;
+    if (flag === 'workspace') options.workspace = value;
     if (flag === 'port') options.port = value;
     if (flag === 'digest') options.digest = value;
     if (flag === 'desktop') options.desktop = value;
@@ -406,12 +428,16 @@ Usage:
   node src/cli.ts setup preview|apply|rollback --demo --public-cleared --sandbox DIR --port N [--json] [--digest HEX]
   node src/cli.ts setup preview|apply|rollback --desktop GROUP --demo --sandbox DIR --port N [--digest HEX] [--public-cleared] [--full] [--json]
   node src/cli.ts setup preview --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]
+  node src/cli.ts setup preview --desktop GROUP --workspace DIR --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--allow-global-settings] [--json]
+  node src/cli.ts setup apply --desktop GROUP --workspace DIR --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--allow-global-settings] [--json]
+  node src/cli.ts setup rollback --desktop GROUP --workspace DIR --digest HEX [--allow-global-settings] [--json]
 
 Output:
   --json            Emit JSON. Real-input output remains aggregate and redacts model identifiers
   --help            Show this help
 
-Desktop GROUP is one of free-private, free-public, or included-private. Desktop sandbox commands are synthetic-only.
+Desktop GROUP is one of free-private, free-public, or included-private.
+Real-input --workspace output is aggregate-only and rejects real OpenCode global settings paths unless --allow-global-settings is passed.
 
 The preview is offline. It never writes provider configuration, verifies access, activates a model, or treats observation as entitlement.`;
 }
@@ -518,6 +544,35 @@ offline static verification only | synthetic data | no protocol run
 ${JSON.stringify(value, null, 2)}`;
 }
 
+function renderWorkspaceText(
+  action: string,
+  value: WorkspacePreview | SandboxApplyResult | SandboxRollbackResult,
+  desktop: Group,
+): string {
+  const rows: string[][] = [['group', desktop]];
+  if ('mode' in value) {
+    rows.push(['digest', value.digest]);
+    rows.push(['choices', String(value.choices)]);
+    rows.push(['providers', String(value.providers)]);
+    rows.push(['default', value.hasDefault ? 'yes' : 'no']);
+    rows.push(['blockers', String(value.blockers.length)]);
+    for (const change of value.changes) {
+      rows.push([`change.${change.group}`, `${change.action} (${change.changedFields} fields)`]);
+    }
+  } else if ('verified' in value) {
+    rows.push(['digest', value.digest ?? '(none)']);
+    rows.push(['verified', value.verified ? 'yes' : 'no']);
+  } else {
+    rows.push(['restored', value.restored ? 'yes' : 'no']);
+  }
+  return `Agent Trails OpenCode Desktop workspace ${action}
+offline static verification only | aggregate only | no protocol run
+
+${renderTable(['Metric', 'Value'], rows)}
+
+Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, and paths.`;
+}
+
 function runSetup(args: readonly string[]): number {
   try {
     const action = args[0];
@@ -532,6 +587,52 @@ function runSetup(args: readonly string[]): number {
     const fileValues = [options.catalog, options.inventory, options.prices, options.evidence, options.acp];
     const hasFileInput = fileValues.some((value) => value !== undefined);
     const hasSandbox = options.sandbox !== undefined || options.port !== undefined;
+    const hasWorkspace = options.workspace !== undefined;
+    if (options.allowGlobalSettings && !hasWorkspace) throw new UsageError();
+    if (hasWorkspace) {
+      if (options.demo || hasSandbox) throw new UsageError();
+      const desktop = setupDesktop(options.desktop);
+      if (desktop === undefined) throw new UsageError();
+      if (action === 'preview' && options.digest !== undefined) usageFail('digest-forbidden');
+      const digest = action === 'preview' ? undefined : validDigestArgument(options.digest);
+      if (action === 'rollback') {
+        if (hasFileInput || options.publicCleared || options.full) throw new UsageError();
+        const result = rollbackWorkspace(options.workspace ?? '', desktop, digest ?? '', options.allowGlobalSettings);
+        if (options.json) console.log(JSON.stringify(result, null, 2));
+        else console.log(renderWorkspaceText(action, result, desktop));
+        return 0;
+      }
+      if (options.catalog === undefined || options.inventory === undefined || options.prices === undefined) {
+        throw new UsageError();
+      }
+      const inputs = {
+        catalog: readJson(options.catalog),
+        inventory: readJson(options.inventory),
+        prices: readJson(options.prices),
+        evidence: options.evidence === undefined ? undefined : readJson(options.evidence),
+        acp: options.acp === undefined ? undefined : readJson(options.acp),
+      };
+      const profiles = projectProfiles(inputs, {
+        publicCleared: options.publicCleared,
+        full: options.full,
+      });
+      const workspaceInput = {
+        workspace: options.workspace ?? '',
+        desktop,
+        profiles,
+        inputs,
+        full: options.full,
+        publicCleared: options.publicCleared,
+        allowGlobalSettings: options.allowGlobalSettings,
+      };
+      const result = action === 'apply'
+        ? applyWorkspace({ ...workspaceInput, digest: digest ?? '' })
+        : previewWorkspace(workspaceInput);
+      if (options.json) console.log(JSON.stringify(result, null, 2));
+      else console.log(renderWorkspaceText(action, result, desktop));
+      return 0;
+    }
+
     if (options.demo && hasFileInput) throw new UsageError();
     if (!options.demo && (options.catalog === undefined || options.inventory === undefined || options.prices === undefined)) {
       throw new UsageError();

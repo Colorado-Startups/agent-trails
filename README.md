@@ -74,6 +74,22 @@ Use a fresh private temporary directory with a real `workspace` subdirectory. Do
 
 The sandbox rejects non-demo input, non-synthetic providers, profile blockers, unsafe roots, missing workspaces, override files, and real OpenCode configuration locations.
 
+## Opt-in real-input workspace setup
+
+| Mode | Command pattern | Writes | Proof boundary |
+| --- | --- | --- | --- |
+| Workspace preview | `node src/cli.ts setup preview --desktop GROUP --workspace DIR --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--allow-global-settings] [--json]` | None | Aggregate counts, blockers, and digest only |
+| Workspace apply | `node src/cli.ts setup apply --desktop GROUP --workspace DIR --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--allow-global-settings] [--json]` | `DIR/opencode.json` and receipt | Static verification of installed JSON and plugin SHA-256 |
+| Workspace rollback | `node src/cli.ts setup rollback --desktop GROUP --workspace DIR --digest HEX [--allow-global-settings] [--json]` | Restores the recorded prior state | Receipt-bound, group-checked one-step undo |
+
+| Contract | Meaning |
+| --- | --- |
+| Target scope | Requires an existing `0700` non-symlink directory owned by the current user; rejects root and home directories |
+| Global settings guard | Rejects real OpenCode global settings directories (`~/.config/opencode`, `~/.opencode`, `~/Library/Application Support/opencode`, `$XDG_CONFIG_HOME/opencode`, and children) unless `--allow-global-settings` is passed |
+| Policy & plugin | Denies `provider.use`, `mcp.use`, and `websearch.use`, allows only verified providers from the chosen group, sets `update: "disable"`, and pins `adapters/devin-acp/` by SHA-256 with `client: "opencode-desktop"` |
+| Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
+| Overrides & undo | Rejects `opencode.jsonc`, `.opencode`, unmanaged `opencode.json`, and `OPENCODE_*CONFIG*` environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity and group match |
+
 ## OpenCode Desktop synthetic workspace
 
 | Boundary | Contract |
