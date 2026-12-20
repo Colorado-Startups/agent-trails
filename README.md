@@ -107,7 +107,7 @@ The roster file is `{ "version": 1, "workers": [...] }` where each worker has ex
 | Least-privilege policies | Denies `provider.use`, `mcp.use`, and `websearch.use`, allowing only providers referenced by the validated roster; omits any `providers` block |
 | Agent permissions | `team` denies all tools (`steps: 1`); `research` and `reviewer` allow `read` only; `writer` allows `edit` only; `shell`, `subagent`, and `external_directory` remain denied across all specialist and manual modes |
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, families, pools, and paths |
-| Rollback isolation | Ordinary rollback cannot undo a team workspace, and team rollback requires matching `group`, `client`, and `teamPort` |
+| Rollback isolation | Ordinary rollback cannot undo a team workspace, and team rollback requires matching `group`, `client`, and team mode |
 
 ## OpenCode Desktop synthetic workspace
 

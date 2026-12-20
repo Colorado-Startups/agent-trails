@@ -780,7 +780,25 @@ test('createTeamGate enforces loopback exact slots, single use, body limit, and 
       () => gate.arm({ sessionID: 's1', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default', authorize: () => true }),
       InputError,
     );
-    assert.deepEqual(gate.stats(), { granted: 1, denied: 6, malformed: 4 });
+    assert.throws(
+      () => gate.arm({ sessionID: 's-ctrl', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'medium\n', authorize: () => true }),
+      InputError,
+    );
+    gate.arm({
+      sessionID: 's-throw',
+      agent: 'writer',
+      id: 'beta-vendor/writer-a',
+      effort: 'default',
+      authorize: () => {
+        throw new Error('boom');
+      },
+    });
+    assert.equal(
+      (await post(JSON.stringify({ sessionID: 's-throw', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default' }))).status,
+      403,
+    );
+    gate.disarm();
+    assert.deepEqual(gate.stats(), { granted: 1, denied: 7, malformed: 4 });
   } finally {
     await gate.close();
   }

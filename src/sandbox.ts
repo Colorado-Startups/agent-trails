@@ -485,20 +485,7 @@ function teamRender(
 }
 
 function teamGuard(client: TeamClient): (documents: Record<'desktop', string>) => void {
-  return (documents) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(documents.desktop) as unknown;
-    } catch {
-      throw new TransactionError('receipt-invalid');
-    }
-    if (!isRecord(parsed) || !Array.isArray(parsed.plugins)) throw new TransactionError('receipt-invalid');
-    const first: unknown = parsed.plugins[0];
-    if (!isRecord(first) || !isRecord(first.options)) throw new TransactionError('receipt-invalid');
-    if (first.options.client !== client) throw new TransactionError('group-mismatch');
-    if (first.options.group !== 'free-private') throw new TransactionError('group-mismatch');
-    if (typeof first.options.teamPort !== 'number') throw new TransactionError('group-mismatch');
-  };
+  return teamWorkspaceGuard('free-private', client);
 }
 
 export function teamSandbox(root: string, port: number, client: TeamClient): TeamSandbox {
@@ -837,7 +824,14 @@ function teamWorkspaceGuard(expectedGroup: Group, expectedClient: TeamClient): (
     if (!isRecord(first) || !isRecord(first.options)) throw new TransactionError('receipt-invalid');
     if (first.options.client !== expectedClient) throw new TransactionError('group-mismatch');
     if (first.options.group !== expectedGroup) throw new TransactionError('group-mismatch');
-    if (typeof first.options.teamPort !== 'number') throw new TransactionError('group-mismatch');
+    if (
+      typeof first.options.teamPort !== 'number' ||
+      !Number.isInteger(first.options.teamPort) ||
+      first.options.teamPort < 1024 ||
+      first.options.teamPort > 65535
+    ) {
+      throw new TransactionError('group-mismatch');
+    }
   };
 }
 

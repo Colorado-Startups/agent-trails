@@ -66,6 +66,7 @@ export type TeamGate = {
 const AGENTS: readonly Agent[] = ['team', 'research', 'writer', 'reviewer'];
 const GATE_AGENTS: readonly (Agent | 'build' | 'plan')[] = ['team', 'research', 'writer', 'reviewer', 'build', 'plan'];
 const ROSTER_KEYS = 'agent,effort,family,group,id,pool,version';
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 const MAX_GATE_BODY_BYTES = 4096;
 const INTENTS: readonly Intent[] = ['simple', 'research', 'change'];
 const EXAMPLE_PREFIX = 'example-vendor/';
@@ -535,6 +536,9 @@ export async function createTeamGate(port = 0): Promise<TeamGate> {
         malformed += 1;
         chunks.length = 0;
         finished = true;
+        res.once('finish', () => {
+          req.destroy();
+        });
         res.writeHead(403, { Connection: 'close' }).end();
         return;
       }
@@ -574,12 +578,19 @@ export async function createTeamGate(port = 0): Promise<TeamGate> {
         parsed.sessionID === activeSlot.sessionID &&
         parsed.agent === activeSlot.agent &&
         parsed.id === activeSlot.id &&
-        parsed.effort === activeSlot.effort &&
-        activeSlot.authorize() === true
+        parsed.effort === activeSlot.effort
       ) {
-        granted += 1;
-        finish(204);
-        return;
+        let allowed = false;
+        try {
+          allowed = activeSlot.authorize() === true;
+        } catch {
+          allowed = false;
+        }
+        if (allowed) {
+          granted += 1;
+          finish(204);
+          return;
+        }
       }
       denied += 1;
       finish(403);
@@ -610,6 +621,7 @@ export async function createTeamGate(port = 0): Promise<TeamGate> {
         !validInventoryId(slot.id) ||
         typeof slot.effort !== 'string' ||
         slot.effort.trim().length === 0 ||
+        CONTROL_CHARS.test(slot.effort) ||
         typeof slot.authorize !== 'function'
       ) {
         fail();
