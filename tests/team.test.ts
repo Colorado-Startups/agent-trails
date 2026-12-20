@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { InputError } from '../adapters/public.ts';
-import { createTeam, teamInputs, type Agent, type TeamIO, type TurnResult, type Worker } from '../src/team.ts';
+import { createTeam, createTeamGate, parseTeamRoster, teamInputs, type Agent, type TeamData, type TeamIO, type TurnResult, type Worker } from '../src/team.ts';
 import type { Group } from '../src/types.ts';
 
 const NOW = Date.parse('2026-02-01T00:00:00Z');
@@ -592,4 +592,220 @@ test('a worker qualified only beyond the top-five picks for its required role is
     () => createTeam(data, { group: 'free-private', capacity: fullCapacity(), now: () => NOW }),
     InputError,
   );
+});
+
+function realShapedTeamData(): TeamData {
+  const group: Group = 'included-private';
+  const roster: Worker[] = [
+    { agent: 'team', group, id: 'alpha-vendor/lead-a', version: 'v1', effort: 'default', family: 'fam-alpha', pool: 'pool-alpha' },
+    { agent: 'research', group, id: 'alpha-vendor/research-a', version: 'v1', effort: 'default', family: 'fam-alpha', pool: 'pool-alpha' },
+    { agent: 'writer', group, id: 'beta-vendor/writer-a', version: 'v2', effort: 'default', family: 'fam-beta', pool: 'pool-beta' },
+    { agent: 'reviewer', group, id: 'gamma-vendor/reviewer-a', version: 'v3', effort: 'default', family: 'fam-gamma', pool: 'pool-gamma' },
+  ];
+  const roleMap: Record<Agent, 'lead' | 'coder' | 'reviewer'> = {
+    team: 'lead',
+    research: 'lead',
+    writer: 'coder',
+    reviewer: 'reviewer',
+  };
+  return {
+    roster,
+    inputs: {
+      catalog: {
+        items: [],
+        selectedPlanIds: [],
+        listings: roster.map((worker) => ({ group, id: worker.id, access: 'unverified' })),
+      },
+      inventory: {
+        version: 1,
+        groups: { 'free-private': [], 'free-public': [], 'included-private': roster.map((worker) => worker.id) },
+      },
+      prices: {
+        checkedAt: '2026-01-01T00:00:00Z',
+        scope: 'synthetic real-shaped rates',
+        rows: roster.map((worker) => ({
+          group,
+          id: worker.id,
+          source: 'https://example.com/pricing',
+          classification: 'zero listed text rates',
+          input: '0',
+          output: '0',
+          request: '0',
+        })),
+      },
+      evidence: {
+        version: 1,
+        rows: roster.map((worker) => ({
+          group,
+          id: worker.id,
+          version: worker.version,
+          effort: worker.effort,
+          source: 'https://example.com/evidence',
+          checkedAt: '2026-01-03T00:00:00Z',
+          expiresAt: '2099-01-01T00:00:00Z',
+          checks: Object.fromEntries(
+            ['entitlement', 'costCoverage', 'hardStop', 'region', 'retention', 'training', 'tools', 'context'].map((check) => [check, true]),
+          ),
+          roles: {
+            [roleMap[worker.agent]]: {
+              kind: 'role',
+              passed: 3,
+              total: 3,
+              source: 'https://example.com/results',
+              checkedAt: '2026-01-02T00:00:00Z',
+            },
+          },
+        })),
+      },
+      acp: {
+        version: 1,
+        groups: {
+          'free-private': [],
+          'free-public': [],
+          'included-private': roster.map((worker) => ({
+            id: worker.id,
+            name: worker.id,
+            efforts: [],
+          })),
+        },
+      },
+    },
+  };
+}
+
+test('createTeam supports non-example-vendor included-private rosters with default effort', async () => {
+  const data = realShapedTeamData();
+  const capacity = { 'pool-alpha': 10, 'pool-beta': 10, 'pool-gamma': 10 };
+  for (const [intent, trace] of [
+    ['simple', ['team']],
+    ['research', ['team', 'research']],
+    ['change', ['team', 'writer', 'test', 'reviewer']],
+  ] as const) {
+    const seen: string[] = [];
+    const team = createTeam(data, { group: 'included-private', capacity, now: () => NOW });
+    const io = makeIo(scriptFor(intent), {
+      team: (worker) => seen.push(worker.id),
+      research: (worker) => seen.push(worker.id),
+      writer: (worker) => seen.push(worker.id),
+      reviewer: (worker) => seen.push(worker.id),
+    });
+    const outcome = await team.run(intent, io);
+    assert.equal(outcome.status, 'done');
+    assert.deepEqual(outcome.trace, [...trace]);
+    assert.ok(seen.every((id) => !id.startsWith('example-vendor/')));
+  }
+});
+
+test('parseTeamRoster accepts valid real-shaped rosters and rejects extra fields, duplicates, and malformed IDs', () => {
+  const { roster } = realShapedTeamData();
+  const parsed = parseTeamRoster({ version: 1, workers: roster });
+  assert.deepEqual(parsed, roster);
+
+  assert.throws(() => parseTeamRoster({ version: 2, workers: roster }), InputError);
+  assert.throws(() => parseTeamRoster({ version: 1, workers: [] }), InputError);
+  assert.throws(() => parseTeamRoster({ version: 1, workers: roster, extra: true }), InputError);
+  assert.throws(
+    () => parseTeamRoster({ version: 1, workers: [{ ...roster[0], trials: { lead: { passed: 1, total: 1 } } }] }),
+    InputError,
+  );
+  assert.throws(
+    () => parseTeamRoster({ version: 1, workers: [roster[0], { ...roster[0], agent: 'research' }] }),
+    InputError,
+  );
+  for (const badId of ['no-slash', 'bad vendor/m', 'vendor/', 'vendor/m\n']) {
+    assert.throws(
+      () => parseTeamRoster({ version: 1, workers: [{ ...roster[0], id: badId }] }),
+      InputError,
+      `expected rejection for ${JSON.stringify(badId)}`,
+    );
+  }
+});
+
+test('createTeamGate enforces loopback exact slots, single use, body limit, and stats', async () => {
+  const gate = await createTeamGate(0);
+  try {
+    assert.ok(gate.port >= 1024 && gate.port <= 65535);
+    const url = `http://127.0.0.1:${gate.port}/team/authorize`;
+    const post = (body: string, target = url, method = 'POST') => fetch(target, {
+      method,
+      body: method === 'GET' ? undefined : body,
+      redirect: 'error',
+    });
+
+    // Disarmed denial.
+    const disarmed = await post(JSON.stringify({ sessionID: 's1', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default' }));
+    assert.equal(disarmed.status, 403);
+
+    let budget = 1;
+    gate.arm({
+      sessionID: 's1',
+      agent: 'writer',
+      id: 'beta-vendor/writer-a',
+      effort: 'default',
+      authorize: () => {
+        if (budget <= 0) return false;
+        budget -= 1;
+        return true;
+      },
+    });
+    assert.throws(
+      () => gate.arm({ sessionID: 's2', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default', authorize: () => true }),
+      InputError,
+    );
+
+    // Exact match returns 204 once, second call hits exhausted budget -> 403.
+    const ok = await post(JSON.stringify({ sessionID: 's1', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default' }));
+    assert.equal(ok.status, 204);
+    const exhausted = await post(JSON.stringify({ sessionID: 's1', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default' }));
+    assert.equal(exhausted.status, 403);
+
+    // Mismatched fields -> denied.
+    for (const payload of [
+      { sessionID: 'other', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default' },
+      { sessionID: 's1', agent: 'reviewer', id: 'beta-vendor/writer-a', effort: 'default' },
+      { sessionID: 's1', agent: 'writer', id: 'alpha-vendor/lead-a', effort: 'default' },
+      { sessionID: 's1', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'high' },
+    ]) {
+      assert.equal((await post(JSON.stringify(payload))).status, 403);
+    }
+
+    // Wrong method, wrong path, malformed JSON, and oversized body -> malformed.
+    assert.equal((await post('', url, 'GET')).status, 403);
+    assert.equal((await post('{}', `http://127.0.0.1:${gate.port}/other`)).status, 403);
+    assert.equal((await post('{not-json')).status, 403);
+    assert.equal((await post(JSON.stringify({ pad: 'x'.repeat(5000) }))).status, 403);
+
+    gate.disarm();
+    assert.throws(
+      () => gate.arm({ sessionID: 's1', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default', authorize: () => true }),
+      InputError,
+    );
+    assert.throws(
+      () => gate.arm({ sessionID: 's-ctrl', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'medium\n', authorize: () => true }),
+      InputError,
+    );
+    gate.arm({
+      sessionID: 's-throw',
+      agent: 'writer',
+      id: 'beta-vendor/writer-a',
+      effort: 'default',
+      authorize: () => {
+        throw new Error('boom');
+      },
+    });
+    assert.equal(
+      (await post(JSON.stringify({ sessionID: 's-throw', agent: 'writer', id: 'beta-vendor/writer-a', effort: 'default' }))).status,
+      403,
+    );
+    gate.disarm();
+    assert.deepEqual(gate.stats(), { granted: 1, denied: 7, malformed: 4 });
+  } finally {
+    await gate.close();
+  }
+
+  assert.throws(
+    () => gate.arm({ sessionID: 's3', agent: 'team', id: 'alpha-vendor/lead-a', effort: 'default', authorize: () => true }),
+    InputError,
+  );
+  await assert.rejects(() => createTeamGate(80), InputError);
 });

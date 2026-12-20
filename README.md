@@ -91,6 +91,24 @@ The sandbox rejects non-demo input, non-synthetic providers, profile blockers, u
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
 | Overrides & undo | Rejects `opencode.jsonc`, `.opencode`, unmanaged `opencode.json`, and `OPENCODE_*CONFIG*` environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity and group match |
 
+### Real-input Team workspace
+
+| Mode | Command pattern | Writes | Proof boundary |
+| --- | --- | --- | --- |
+| Team preview | `node src/cli.ts setup preview --desktop GROUP --workspace DIR --team --roster FILE --port N [--client opencode-desktop\|devin-acp] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]` | None | Aggregate counts and digest only (validates top-5 picks, version/effort match, and disjoint reviewer family) |
+| Team apply | `node src/cli.ts setup apply --desktop GROUP --workspace DIR --team --roster FILE --port N [--client opencode-desktop\|devin-acp] --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]` | `DIR/opencode.json` and receipt | Static verification of installed JSON, permissions, policies, and plugin SHA-256 |
+| Team rollback | `node src/cli.ts setup rollback --desktop GROUP --workspace DIR --team [--client opencode-desktop\|devin-acp] --digest HEX [--json]` | Restores the recorded prior state | Receipt-bound undo requiring matching group, client, and team mode |
+
+The roster file is `{ "version": 1, "workers": [...] }` where each worker has exact keys `agent`, `group`, `id`, `version`, `effort`, `family`, and `pool` (for example `alpha-vendor/lead-a`, `beta-vendor/writer-a`, `gamma-vendor/reviewer-a`). Extra fields such as `trials` and duplicate worker IDs are rejected.
+
+| Contract | Meaning |
+| --- | --- |
+| Fail-closed gate | `adapters/devin-acp/` requires OpenCode `2.6.3` or `2.6.6`, matching `AGENT_TRAILS_CLIENT`, exact workspace directory, exact `(agent, id, effort)` match, and HTTP `204` from `POST http://127.0.0.1:<port>/team/authorize` (`createTeamGate` in `src/team.ts`) |
+| Least-privilege policies | Denies `provider.use`, `mcp.use`, and `websearch.use`, allowing only providers referenced by the validated roster; omits any `providers` block |
+| Agent permissions | `team` denies all tools (`steps: 1`); `research` and `reviewer` allow `read` only; `writer` allows `edit` only; `shell`, `subagent`, and `external_directory` remain denied across all specialist and manual modes |
+| Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, families, pools, and paths |
+| Rollback isolation | Ordinary rollback cannot undo a team workspace, and team rollback requires matching `group`, `client`, and team mode |
+
 ## OpenCode Desktop synthetic workspace
 
 | Boundary | Contract |
