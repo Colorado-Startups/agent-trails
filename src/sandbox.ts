@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INVENTORY_GROUPS } from '../adapters/public.ts';
+import { INVENTORY_GROUPS, validInventoryId } from '../adapters/public.ts';
 import { projectProfiles, type Profile } from './setup.ts';
 import {
   apply as applyTransaction,
@@ -31,6 +31,29 @@ export type SandboxChange = { group: Group; action: string; diff: FieldDiff[] };
 export type SandboxPreview = { digest: string; changes: SandboxChange[]; profiles: Profile[] };
 export type SandboxApplyResult = { digest: string | null; verified: true };
 export type SandboxRollbackResult = { restored: true };
+export type WorkspaceChange = {
+  group: Group;
+  action: 'create' | 'replace' | 'unchanged' | 'remove';
+  changedFields: number;
+};
+export type WorkspacePreview = {
+  mode: 'aggregate';
+  digest: string;
+  group: Group;
+  choices: number;
+  providers: number;
+  hasDefault: boolean;
+  blockers: string[];
+  changes: WorkspaceChange[];
+};
+export type WorkspaceInput = {
+  workspace: string;
+  desktop: Group;
+  profiles: Profile[];
+  inputs: unknown;
+  full: boolean;
+  publicCleared: boolean;
+};
 
 const PLUGIN_DIGEST = 'c80e3eabdd7d47a9927052fc1b96c5e08bcbf7046403b2897fdd5fa783f7d097';
 const EXAMPLE_PROVIDER = 'example-vendor';
@@ -514,4 +537,267 @@ export function teamSandbox(root: string, port: number, client: TeamClient): Tea
       return { restored: true };
     },
   };
+}
+
+function resolvePathDeep(targetPath: string): string {
+  let current = resolve(targetPath);
+  const trailing: string[] = [];
+  for (;;) {
+    try {
+      const resolved = realpathSync(current);
+      return trailing.length === 0 ? resolved : join(resolved, ...trailing.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(targetPath);
+      trailing.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isSameOrChild(target: string, base: string): boolean {
+  const normTarget = process.platform === 'darwin' ? target.normalize('NFC').toLowerCase() : target;
+  const normBase = process.platform === 'darwin' ? base.normalize('NFC').toLowerCase() : base;
+  return normTarget === normBase || normTarget.startsWith(`${normBase}${sep}`);
+}
+
+function globalSettingsDirs(): string[] {
+  const home = homedir();
+  let realHome = home;
+  if (home.length > 0) {
+    try {
+      realHome = realpathSync(home);
+    } catch {
+      realHome = home;
+    }
+  }
+  const candidates: string[] = [];
+  const roots = home.length > 0 ? (realHome !== home ? [home, realHome] : [home]) : [];
+  for (const base of roots) {
+    candidates.push(join(base, '.config', 'opencode'));
+    candidates.push(join(base, '.opencode'));
+    candidates.push(join(base, 'Library', 'Application Support', 'opencode'));
+  }
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME;
+  if (xdgConfigHome !== undefined && xdgConfigHome.length > 0 && xdgConfigHome.startsWith('/')) {
+    candidates.push(join(xdgConfigHome, 'opencode'));
+  }
+  const dirs = new Set<string>();
+  for (const candidate of candidates) {
+    dirs.add(resolve(candidate));
+    dirs.add(resolvePathDeep(candidate));
+  }
+  return [...dirs];
+}
+
+function ancestorIds(canonical: string): Set<string> {
+  const ids = new Set<string>();
+  let current = canonical;
+  for (;;) {
+    try {
+      const info = lstatSync(current, { bigint: true });
+      ids.add(`${info.dev}:${info.ino}`);
+    } catch {
+      // Stop climbing if an ancestor cannot be stated.
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return ids;
+}
+
+function isGlobalSettingsPath(canonical: string): boolean {
+  const dirs = globalSettingsDirs();
+  if (dirs.some((dir) => isSameOrChild(canonical, dir))) return true;
+  const workspaceAncestors = ancestorIds(canonical);
+  for (const dir of dirs) {
+    try {
+      const info = lstatSync(dir, { bigint: true });
+      if (workspaceAncestors.has(`${info.dev}:${info.ino}`)) return true;
+    } catch {
+      // Global settings directory may not exist yet.
+    }
+  }
+  return false;
+}
+
+export function validateWorkspaceScope(workspace: string, checkOverrides = true): string {
+  if (typeof workspace !== 'string' || workspace.length === 0 || workspace.includes('\0')) fail('invalid-workspace');
+  let direct;
+  try {
+    direct = lstatSync(workspace);
+  } catch {
+    fail('invalid-workspace');
+  }
+  if (direct.isSymbolicLink() || !direct.isDirectory()) fail('invalid-workspace');
+  let canonical: string;
+  try {
+    canonical = realpathSync(workspace);
+  } catch {
+    fail('invalid-workspace');
+  }
+  let stat;
+  try {
+    stat = lstatSync(canonical);
+  } catch {
+    fail('invalid-workspace');
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) fail('invalid-workspace');
+  if (isGlobalSettingsPath(canonical)) fail('global-settings-forbidden');
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) fail('invalid-workspace');
+  if ((stat.mode & 0o077) !== 0) fail('invalid-workspace');
+  if (parse(canonical).root === canonical) fail('invalid-workspace');
+  const home = homedir();
+  if (home.length > 0) {
+    let realHome = home;
+    try {
+      realHome = realpathSync(home);
+    } catch {
+      realHome = home;
+    }
+    if (canonical === home || canonical === realHome) fail('invalid-workspace');
+  }
+  if (checkOverrides) {
+    rejectOverrides(canonical, false);
+    rejectDesktopEnvironment();
+  }
+  return canonical;
+}
+
+function validateWorkspaceProfile(profiles: readonly Profile[], group: Group): { profile: Profile; providers: string[] } {
+  if (!INVENTORY_GROUPS.includes(group)) fail('invalid-profiles');
+  const selected = profiles.filter((profile) => profile.group === group);
+  if (selected.length !== 1) fail('invalid-profiles');
+  const profile = selected[0];
+  if (profile.blockers.length > 0) fail('profile-blocked');
+  if (
+    profile.defaultId === null ||
+    profile.choices.length === 0 ||
+    !profile.choices.some((choice) => choice.id === profile.defaultId)
+  ) {
+    fail('invalid-profiles');
+  }
+  const providerSet = new Set<string>();
+  for (const choice of profile.choices) {
+    if (!validInventoryId(choice.id)) fail('invalid-profiles');
+    if (choice.label.length === 0 || choice.effort.length === 0 || choice.version.length === 0) {
+      fail('invalid-profiles');
+    }
+    const slash = choice.id.indexOf('/');
+    if (slash <= 0) fail('invalid-profiles');
+    providerSet.add(choice.id.slice(0, slash));
+  }
+  const providers = [...providerSet].sort();
+  if (providers.length === 0) fail('invalid-profiles');
+  return { profile, providers };
+}
+
+function renderWorkspace(
+  workspace: string,
+  profile: Profile,
+  providers: readonly string[],
+  inputs: unknown,
+  full: boolean,
+  publicCleared: boolean,
+): Rendered {
+  const shared = ['shell', 'subagent', 'external_directory'].map(deny);
+  const policies = [
+    deny('provider.use'),
+    ...providers.map((provider) => ({ action: 'provider.use', resource: provider, effect: 'allow' })),
+    deny('mcp.use'),
+    deny('websearch.use'),
+  ];
+  const config = {
+    update: 'disable',
+    model: profile.defaultId,
+    default_agent: 'build',
+    policies,
+    agents: {
+      build: { permissions: shared },
+      plan: { permissions: [...shared, deny('edit')] },
+    },
+    plugins: [{
+      package: plugin,
+      options: {
+        workspace,
+        choices: profile.choices,
+        client: 'opencode-desktop',
+        group: profile.group,
+      },
+    }],
+  };
+  return {
+    documents: { desktop: `${JSON.stringify(config, null, 2)}\n` },
+    binding: JSON.stringify(['workspace', inputs, full, publicCleared, PLUGIN_DIGEST, profile.group, 'opencode-desktop']),
+    configs: { desktop: config },
+  };
+}
+
+function verifyWorkspaceInstalled(workspace: string, rendered: Rendered): void {
+  validateWorkspaceScope(workspace, true);
+  verifyPlugin();
+  let bytes: string;
+  try {
+    bytes = readFileSync(join(workspace, 'opencode.json'), 'utf8');
+  } catch {
+    fail('static-verification');
+  }
+  if (bytes !== rendered.documents.desktop) fail('static-verification');
+}
+
+function prepareWorkspace(input: WorkspaceInput): {
+  canonical: string;
+  profile: Profile;
+  providers: string[];
+  rendered: Rendered;
+} {
+  verifyPlugin();
+  const canonical = validateWorkspaceScope(input.workspace, true);
+  const { profile, providers } = validateWorkspaceProfile(input.profiles, input.desktop);
+  const rendered = renderWorkspace(canonical, profile, providers, input.inputs, input.full, input.publicCleared);
+  return { canonical, profile, providers, rendered };
+}
+
+export function previewWorkspace(input: WorkspaceInput): WorkspacePreview {
+  const { canonical, profile, providers, rendered } = prepareWorkspace(input);
+  const review = desktopTransaction.preview(
+    canonical,
+    rendered.documents as Record<'desktop', string>,
+    rendered.binding,
+  );
+  return {
+    mode: 'aggregate',
+    digest: review.digest,
+    group: input.desktop,
+    choices: profile.choices.length,
+    providers: providers.length,
+    hasDefault: profile.defaultId !== null,
+    blockers: [...profile.blockers],
+    changes: review.changes.map((change) => ({
+      group: input.desktop,
+      action: change.action,
+      changedFields: fieldDiff(change.before, change.after).length,
+    })),
+  };
+}
+
+export function applyWorkspace(input: WorkspaceInput & { digest: string }): SandboxApplyResult {
+  const { canonical, rendered } = prepareWorkspace(input);
+  const undo = desktopTransaction.apply(
+    canonical,
+    rendered.documents as Record<'desktop', string>,
+    rendered.binding,
+    input.digest,
+    () => {
+      verifyWorkspaceInstalled(canonical, rendered);
+    },
+  );
+  return { digest: undo, verified: true };
+}
+
+export function rollbackWorkspace(workspace: string, desktop: Group, digest: string): SandboxRollbackResult {
+  const canonical = validateWorkspaceScope(workspace, false);
+  desktopTransaction.rollback(canonical, digest, desktopGuard(desktop));
+  return { restored: true };
 }

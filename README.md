@@ -74,6 +74,23 @@ Use a fresh private temporary directory with a real `workspace` subdirectory. Do
 
 The sandbox rejects non-demo input, non-synthetic providers, profile blockers, unsafe roots, missing workspaces, override files, and real OpenCode configuration locations.
 
+## Opt-in real-input workspace setup
+
+| Mode | Command pattern | Writes | Proof boundary |
+| --- | --- | --- | --- |
+| Workspace preview | `node src/cli.ts setup preview --desktop GROUP --workspace DIR --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]` | None | Aggregate counts and digest only (profiles with blockers are rejected before preview) |
+| Workspace apply | `node src/cli.ts setup apply --desktop GROUP --workspace DIR --digest HEX --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--full] [--json]` | `DIR/opencode.json` and receipt | Static verification of installed JSON and plugin SHA-256 |
+| Workspace rollback | `node src/cli.ts setup rollback --desktop GROUP --workspace DIR --digest HEX [--json]` | Restores the recorded prior state | Receipt-bound, group-checked one-step undo |
+
+| Contract | Meaning |
+| --- | --- |
+| Target scope | Requires an existing non-symlink directory owned by the current user with no group/other permission bits (`0700` or stricter); rejects root and home directories |
+| Global settings guard | Unconditionally rejects real OpenCode global settings directories (`~/.config/opencode`, `~/.opencode`, `~/Library/Application Support/opencode`, `$XDG_CONFIG_HOME/opencode`, and children) because project-scoped `opencode.json` binds the plugin to one workspace directory and would block models in other projects |
+| Activation (fail-closed) | OpenCode `2.6.3` must be launched with `AGENT_TRAILS_CLIENT=opencode-desktop` for the scoped workspace config; unmarked Desktop launches intentionally fail closed by removing all models and blocking all requests so unmanaged launches cannot bypass profile scope |
+| Policy & plugin | Denies `provider.use`, `mcp.use`, and `websearch.use`, allows only verified providers from the chosen group, sets `update: "disable"`, and pins `adapters/devin-acp/` by SHA-256 with `client: "opencode-desktop"` |
+| Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
+| Overrides & undo | Rejects `opencode.jsonc`, `.opencode`, unmanaged `opencode.json`, and `OPENCODE_*CONFIG*` environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity and group match |
+
 ## OpenCode Desktop synthetic workspace
 
 | Boundary | Contract |
