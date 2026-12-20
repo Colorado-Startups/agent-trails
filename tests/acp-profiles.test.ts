@@ -418,6 +418,19 @@ test('per-group receipts stay isolated and unmanaged pre-existing files are reje
     } finally {
       freshDir.cleanup();
     }
+
+    // Reverse isolation: all-3 applied rejects subsequent --group preview.
+    const allDir = makeTempDir('agent-trails-acp-all-');
+    try {
+      const allBase = ['--acp-dir', allDir.path, '--workspace', workspace.path, ...flags, '--public-cleared'];
+      const allPreview = JSON.parse(cli(['setup', 'preview', ...allBase, '--json']).stdout) as PreviewPayload;
+      assert.equal(cli(['setup', 'apply', ...allBase, '--digest', allPreview.digest]).status, 0);
+      const singleAfterAll = cli(['setup', 'preview', '--acp-dir', allDir.path, '--workspace', workspace.path, ...flags, '--group', 'included-private', '--json']);
+      assert.equal(singleAfterAll.status, 1);
+      assert.equal(singleAfterAll.stderr.trim(), 'error: transaction unmanaged-target');
+    } finally {
+      allDir.cleanup();
+    }
   } finally {
     fixtures.cleanup();
     acpDir.cleanup();
@@ -438,13 +451,22 @@ test('strict target validation rejects symlinks, insecure modes, global dirs, ov
     const plainFile = join(fixtures.path, 'not-a-dir');
     writeFileSync(plainFile, 'x');
 
-    for (const badDir of [linkDir, plainFile, join(fixtures.path, 'missing'), looseDir.path, '/', fakeHome.path]) {
+    for (const badDir of [linkDir, `${linkDir}/`, `${linkDir}/.`, `${linkDir}/./`, plainFile, join(fixtures.path, 'missing'), looseDir.path, '/', fakeHome.path]) {
       const res = cli(
         ['setup', 'preview', '--acp-dir', badDir, '--workspace', workspace.path, ...flags, '--group', 'included-private'],
         { HOME: fakeHome.path },
       );
       assert.equal(res.status, 1, badDir);
       assert.equal(res.stderr.trim(), 'error: sandbox invalid-acp-dir', badDir);
+    }
+
+    // Symlinked workspace (including trailing slash and dot) is rejected.
+    const wsLink = join(fixtures.path, 'ws-link');
+    symlinkSync(workspace.path, wsLink, 'dir');
+    for (const badWs of [wsLink, `${wsLink}/`, `${wsLink}/.`, `${wsLink}/./`]) {
+      const res = cli(['setup', 'preview', '--acp-dir', acpDir.path, '--workspace', badWs, ...flags, '--group', 'included-private']);
+      assert.equal(res.status, 1, badWs);
+      assert.equal(res.stderr.trim(), 'error: sandbox invalid-workspace', badWs);
     }
 
     const globalDirs = [
@@ -468,7 +490,31 @@ test('strict target validation rejects symlinks, insecure modes, global dirs, ov
       assert.equal(res.stderr.trim(), 'error: sandbox global-settings-forbidden', dir);
     }
 
-    // Override files in acpDir and workspace are rejected on preview.
+    // Child of global dir and global dir passed as --workspace are rejected.
+    const globalChild = join(fakeHome.path, '.windsurf', 'acp');
+    mkdirSync(globalChild, { recursive: true, mode: 0o700 });
+    chmodSync(globalChild, 0o700);
+    const childRes = cli(
+      ['setup', 'preview', '--acp-dir', globalChild, '--workspace', workspace.path, ...flags, '--group', 'included-private'],
+      { HOME: fakeHome.path },
+    );
+    assert.equal(childRes.status, 1);
+    assert.equal(childRes.stderr.trim(), 'error: sandbox global-settings-forbidden');
+    const wsGlobalRes = cli(
+      ['setup', 'preview', '--acp-dir', acpDir.path, '--workspace', join(fakeHome.path, '.devin'), ...flags, '--group', 'included-private'],
+      { HOME: fakeHome.path },
+    );
+    assert.equal(wsGlobalRes.status, 1);
+    assert.equal(wsGlobalRes.stderr.trim(), 'error: sandbox global-settings-forbidden');
+
+    // Override files and .opencode directory in acpDir and workspace are rejected on preview.
+    const opencodeDir = join(acpDir.path, '.opencode');
+    mkdirSync(opencodeDir, { mode: 0o700 });
+    const dotOpencodeRes = cli(['setup', 'preview', '--acp-dir', acpDir.path, '--workspace', workspace.path, ...flags, '--group', 'included-private']);
+    assert.equal(dotOpencodeRes.status, 1);
+    assert.equal(dotOpencodeRes.stderr.trim(), 'error: sandbox override-conflict');
+    rmSync(opencodeDir, { recursive: true, force: true });
+
     for (const target of [join(acpDir.path, 'opencode.json'), join(workspace.path, 'opencode.jsonc')]) {
       writeFileSync(target, '{}');
       const res = cli(['setup', 'preview', '--acp-dir', acpDir.path, '--workspace', workspace.path, ...flags, '--group', 'included-private']);

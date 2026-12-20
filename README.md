@@ -103,11 +103,11 @@ The sandbox rejects non-demo input, non-synthetic providers, profile blockers, u
 | --- | --- |
 | Target scope | Requires existing non-symlink `DIR` and `--workspace` owned by the current user with no group/other permission bits (`0700` or stricter); rejects root and home directories |
 | Global settings guard | Unconditionally rejects global OpenCode, Devin, and Windsurf directories (`~/.config/opencode`, `~/.opencode`, `~/Library/Application Support/opencode`, `$XDG_CONFIG_HOME/opencode`, `~/.windsurf`, `~/.devin`, `~/Library/Application Support/Devin`, `~/Library/Application Support/Windsurf`, and children) |
-| Group selection | Omitting `--group` targets all three `acp-{free-private,free-public,included-private}.json` files atomically and fails closed if any group is blocked; passing `--group GROUP` targets only `acp-GROUP.json` with an isolated receipt (`.agent-trails-acp-GROUP.json`) |
+| Group selection | Omitting `--group` targets all three `acp-{free-private,free-public,included-private}.json` files via per-file atomic replace and fails closed if any group is blocked (an abrupt `SIGKILL` mid-commit leaves `.agent-trails.lock` and fails closed for manual cleanup); passing `--group GROUP` targets only `acp-GROUP.json` with an isolated receipt (`.agent-trails-acp-GROUP.json`) |
 | Least-privilege policies | Denies `provider.use`, `mcp.use`, and `websearch.use`, allows only verified providers from the group, sets `update: "disable"`, omits any `providers` block, and pins `adapters/devin-acp/` by SHA-256 with `client: "devin-acp"` |
 | Activation (fail-closed) | OpenCode `2.6.3` or `2.6.6` must be launched with `AGENT_TRAILS_CLIENT=devin-acp` for the scoped workspace; unmarked launches fail closed by removing all models and blocking all requests |
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
-| Overrides & undo | Rejects `opencode.json`, `opencode.jsonc`, `.opencode`, unmanaged `acp-*.json`, and `OPENCODE_*CONFIG*` env overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity, `client: "devin-acp"`, and group match |
+| Overrides & undo | Rejects `opencode.json`, `opencode.jsonc`, `.opencode`, unmanaged selected `acp-*.json`, and desktop `OPENCODE_*` config environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity, `client: "devin-acp"`, and group match |
 
 ### Real-input Team workspace
 

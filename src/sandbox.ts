@@ -699,18 +699,35 @@ function isUnsafeAcpGlobalPath(canonical: string): boolean {
   return isGlobalPathIn(canonical, [...globalSettingsDirs(), ...devinGlobalDirs()]);
 }
 
+function stripTrailingDirSyntax(targetPath: string): string {
+  let trimmed = targetPath;
+  while (trimmed.length > 1) {
+    if (trimmed.endsWith(sep)) {
+      trimmed = trimmed.slice(0, -sep.length);
+      continue;
+    }
+    if (trimmed.endsWith(`${sep}.`)) {
+      trimmed = trimmed.slice(0, -(sep.length + 1));
+      continue;
+    }
+    break;
+  }
+  return trimmed.length === 0 ? sep : trimmed;
+}
+
 export function validateWorkspaceScope(workspace: string, checkOverrides = true): string {
-  if (typeof workspace !== 'string' || workspace.length === 0 || workspace.includes('\0')) fail('invalid-workspace');
+  if (typeof workspace !== 'string' || workspace.length === 0 || CONTROL_CHARS.test(workspace)) fail('invalid-workspace');
+  const trimmed = stripTrailingDirSyntax(workspace);
   let direct;
   try {
-    direct = lstatSync(workspace);
+    direct = lstatSync(trimmed);
   } catch {
     fail('invalid-workspace');
   }
   if (direct.isSymbolicLink() || !direct.isDirectory()) fail('invalid-workspace');
   let canonical: string;
   try {
-    canonical = realpathSync(workspace);
+    canonical = realpathSync(trimmed);
   } catch {
     fail('invalid-workspace');
   }
@@ -1056,16 +1073,17 @@ export function rollbackTeamWorkspace(
 
 export function validateAcpDirScope(acpDir: string, checkOverrides = true): string {
   if (typeof acpDir !== 'string' || acpDir.length === 0 || CONTROL_CHARS.test(acpDir)) fail('invalid-acp-dir');
+  const trimmed = stripTrailingDirSyntax(acpDir);
   let direct;
   try {
-    direct = lstatSync(acpDir);
+    direct = lstatSync(trimmed);
   } catch {
     fail('invalid-acp-dir');
   }
   if (direct.isSymbolicLink() || !direct.isDirectory()) fail('invalid-acp-dir');
   let canonical: string;
   try {
-    canonical = realpathSync(acpDir);
+    canonical = realpathSync(trimmed);
   } catch {
     fail('invalid-acp-dir');
   }
