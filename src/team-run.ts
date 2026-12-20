@@ -76,6 +76,7 @@ const MIN_TIMEOUT_MS = 1_000;
 const MAX_TIMEOUT_MS = 600_000;
 const MAX_PROMPT_BYTES = 65_536;
 const MAX_TEXT_BYTES = 131_072;
+const MAX_LINE_BYTES = 1_048_576;
 const MAX_TEST_OUTPUT_BYTES = 65_536;
 const KILL_GRACE_MS = 1_000;
 const MAX_SUMMARY_CHARS = 4_000;
@@ -85,10 +86,10 @@ const RATE_LIMIT_PATTERN = /429|rate[\s_-]*limit|throttl|too many requests/i;
 const DARWIN_OPENCODE_CLI = '/Applications/OpenCode.app/Contents/Resources/opencode-cli';
 
 const RESULT_PATTERNS: Record<Agent, RegExp> = {
-  team: /^(?:decision\s*:\s*)?(answer|research|change|throttled|failed)$/i,
-  research: /^(?:status\s*:\s*)?(found|throttled|failed)$/i,
-  writer: /^(?:status\s*:\s*)?(written|throttled|failed)$/i,
-  reviewer: /^(?:verdict\s*:\s*)?(approve|block|throttled|failed)$/i,
+  team: /^decision\s*:\s*(answer|research|change|throttled|failed)$/i,
+  research: /^status\s*:\s*(found|throttled|failed)$/i,
+  writer: /^status\s*:\s*(written|throttled|failed)$/i,
+  reviewer: /^verdict\s*:\s*(approve|block|throttled|failed)$/i,
 };
 
 function fail(code: string): never {
@@ -174,7 +175,7 @@ export function parseTurnResult(agent: Agent, text: string): TurnResult {
     const cleaned = cleanMarkerLine(lines[index]);
     if (cleaned.length === 0) continue;
     const match = pattern.exec(cleaned);
-    if (match !== null) return match[1].toLowerCase() as TurnResult;
+    return match !== null ? (match[1].toLowerCase() as TurnResult) : 'failed';
   }
   return 'failed';
 }
@@ -194,7 +195,7 @@ function buildRolePrompt(
   agent: Agent,
   intent: Intent,
   userPrompt: string,
-  context: { leadSummary: string; writerSummary: string },
+  context: { leadSummary: string; writerSummary: string; testExecuted: boolean },
 ): string {
   if (agent === 'team') {
     if (intent === 'simple') {
@@ -214,7 +215,10 @@ function buildRolePrompt(
     return `You are the writer worker (at most 1 write/edit tool call, then 1 final reply; no shell). User request:\n${userPrompt}${leadBlock}\n\nApply the requested workspace edit in one tool call, then summarize what changed and end your reply with a final line containing exactly: STATUS: written`;
   }
   const writerBlock = context.writerSummary.length > 0 ? `\n\nWriter summary:\n${context.writerSummary}` : '';
-  return `You are the independent reviewer (at most 1 read tool call, then 1 final reply; read-only, no edits). User request:\n${userPrompt}${writerBlock}\n\nBounded test outcome: pass\n\nInspect the modified workspace file if needed and verify the change matches the request without defects. End your reply with a final line containing exactly: VERDICT: approve (if acceptable) or VERDICT: block (if defective).`;
+  const testLine = context.testExecuted
+    ? 'Bounded test outcome: pass'
+    : 'Bounded test outcome: workspace integrity check passed (no host test command)';
+  return `You are the independent reviewer (at most 1 read tool call, then 1 final reply; read-only, no edits). User request:\n${userPrompt}${writerBlock}\n\n${testLine}\n\nInspect the modified workspace file if needed and verify the change matches the request without defects. End your reply with a final line containing exactly: VERDICT: approve (if acceptable) or VERDICT: block (if defective).`;
 }
 
 export function resolveOpenCodeBinary(env: NodeJS.ProcessEnv = process.env): string {
@@ -263,14 +267,14 @@ function buildTestEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 function killChild(child: ChildProcess | null): void {
-  if (child === null || child.exitCode !== null || child.killed) return;
+  if (child === null || child.exitCode !== null || child.signalCode !== null) return;
   try {
     child.kill('SIGTERM');
   } catch {
     return;
   }
   const timer = setTimeout(() => {
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       try {
         child.kill('SIGKILL');
       } catch {
@@ -278,7 +282,24 @@ function killChild(child: ChildProcess | null): void {
       }
     }
   }, KILL_GRACE_MS);
+  child.once('close', () => clearTimeout(timer));
+  child.once('error', () => clearTimeout(timer));
   timer.unref();
+}
+
+async function waitForChildClose(closePromise: Promise<void> | null, maxWaitMs: number): Promise<void> {
+  if (closePromise === null) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      closePromise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, maxWaitMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {}): Promise<TeamRunResult> {
@@ -305,7 +326,6 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
 
   const canonicalWorkspace = validateWorkspaceScope(input.workspace, true);
   const baseEnv = deps.env ?? process.env;
-  const binary = deps.binary ?? resolveOpenCodeBinary(baseEnv);
 
   const perPoolBudget = input.intent === 'simple' ? 1 : input.intent === 'research' ? 3 : 5;
   const capacity: Record<string, number> = {};
@@ -324,6 +344,8 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
     },
   );
 
+  const binary = deps.binary ?? resolveOpenCodeBinary(baseEnv);
+
   const gate = await createTeamGate(0);
   let applied = false;
   let undoDigest: string | null = null;
@@ -335,6 +357,7 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
   let leadSummary = '';
   let writerSummary = '';
   let activeChild: ChildProcess | null = null;
+  let activeChildClose: Promise<void> | null = null;
   let rolledBack = false;
   let rollbackFailed = false;
   let outcome: { status: 'done' | 'stopped'; reason: string; trace: (Agent | 'test')[] } = {
@@ -348,8 +371,8 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
     gate.disarm();
     killChild(activeChild);
   };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
 
   const opencodeEnv = buildOpenCodeEnv(baseEnv, input.client);
   const testEnv = buildTestEnv(baseEnv);
@@ -378,6 +401,7 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
         const rolePrompt = buildRolePrompt(worker.agent, input.intent, input.prompt, {
           leadSummary,
           writerSummary,
+          testExecuted,
         });
 
         gate.arm({
@@ -481,39 +505,55 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
         };
         signal.addEventListener('abort', onAbort, { once: true });
 
-        try {
-          const exitCode = await new Promise<number | null>((resolve) => {
-            child.stdout?.setEncoding('utf8');
-            child.stdout?.on('data', (chunk: string) => {
-              lineBuffer += chunk;
-              let newlineIndex = lineBuffer.indexOf('\n');
-              while (newlineIndex !== -1) {
-                const line = lineBuffer.slice(0, newlineIndex);
-                lineBuffer = lineBuffer.slice(newlineIndex + 1);
-                handleEventLine(line);
-                newlineIndex = lineBuffer.indexOf('\n');
-              }
-            });
-            child.stderr?.setEncoding('utf8');
-            child.stderr?.on('data', (chunk: string) => {
-              if (stderrSample.length < 2048) {
-                stderrSample += chunk.slice(0, 2048 - stderrSample.length);
-              }
-            });
-            child.once('error', () => {
-              spawnError = true;
-              resolve(null);
-            });
-            child.once('close', (code) => {
-              if (lineBuffer.length > 0) {
-                handleEventLine(lineBuffer);
+        let lineOverflow = false;
+        const exitPromise = new Promise<number | null>((resolve) => {
+          child.stdout?.setEncoding('utf8');
+          child.stdout?.on('data', (chunk: string) => {
+            if (costAborted || lineOverflow) return;
+            lineBuffer += chunk;
+            let newlineIndex = lineBuffer.indexOf('\n');
+            while (newlineIndex !== -1) {
+              const line = lineBuffer.slice(0, newlineIndex);
+              lineBuffer = lineBuffer.slice(newlineIndex + 1);
+              handleEventLine(line);
+              if (costAborted) {
                 lineBuffer = '';
+                return;
               }
-              resolve(code);
-            });
+              newlineIndex = lineBuffer.indexOf('\n');
+            }
+            if (Buffer.byteLength(lineBuffer, 'utf8') > MAX_LINE_BYTES) {
+              lineOverflow = true;
+              lineBuffer = '';
+              gate.disarm();
+              killChild(child);
+            }
           });
+          child.stderr?.setEncoding('utf8');
+          child.stderr?.on('data', (chunk: string) => {
+            if (stderrSample.length < 2048) {
+              stderrSample += chunk.slice(0, 2048 - stderrSample.length);
+            }
+          });
+          child.once('error', () => {
+            spawnError = true;
+            resolve(null);
+          });
+          child.once('close', (code) => {
+            if (!costAborted && !lineOverflow && lineBuffer.length > 0) {
+              handleEventLine(lineBuffer);
+            }
+            lineBuffer = '';
+            resolve(code);
+          });
+        });
+        activeChildClose = exitPromise.then(() => {});
+
+        try {
+          const exitCode = await exitPromise;
 
           if (costAborted || signal.aborted || interrupted) return 'failed';
+          if (lineOverflow) return 'failed';
           if (turnThrottled) return 'throttled';
           if (exitCode !== 0 && RATE_LIMIT_PATTERN.test(stderrSample)) return 'throttled';
           if (spawnError || exitCode !== 0 || turnError || turnZeroSteps === 0) return 'failed';
@@ -524,7 +564,10 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
           return parsed;
         } finally {
           signal.removeEventListener('abort', onAbort);
-          if (activeChild === child) activeChild = null;
+          if (activeChild === child) {
+            activeChild = null;
+            activeChildClose = null;
+          }
           gate.disarm();
         }
       },
@@ -568,45 +611,60 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
         };
         signal.addEventListener('abort', onAbort, { once: true });
 
-        try {
-          const exitCode = await new Promise<number | null>((resolve) => {
-            child.stdout?.on('data', drain);
-            child.stderr?.on('data', drain);
-            child.once('error', () => {
-              spawnError = true;
-              resolve(null);
-            });
-            child.once('close', (code) => {
-              resolve(code);
-            });
+        const exitPromise = new Promise<number | null>((resolve) => {
+          child.stdout?.on('data', drain);
+          child.stderr?.on('data', drain);
+          child.once('error', () => {
+            spawnError = true;
+            resolve(null);
           });
+          child.once('close', (code) => {
+            resolve(code);
+          });
+        });
+        activeChildClose = exitPromise.then(() => {});
+
+        try {
+          const exitCode = await exitPromise;
           testPassed = !spawnError && !signal.aborted && !interrupted && outputBytes <= MAX_TEST_OUTPUT_BYTES && exitCode === 0;
           return testPassed;
         } finally {
           signal.removeEventListener('abort', onAbort);
-          if (activeChild === child) activeChild = null;
+          if (activeChild === child) {
+            activeChild = null;
+            activeChildClose = null;
+          }
         }
       },
     };
 
     outcome = await team.run(input.intent, io);
   } finally {
-    process.removeListener('SIGINT', onSignal);
-    process.removeListener('SIGTERM', onSignal);
     gate.disarm();
+    const pendingChild = activeChild;
+    const pendingClose = activeChildClose;
+    if (pendingChild !== null) {
+      killChild(pendingChild);
+      await waitForChildClose(pendingClose, KILL_GRACE_MS + 2_000);
+    }
     await gate.close().catch(() => {});
-    if (applied) {
-      if (undoDigest !== null) {
-        try {
-          rollbackTeamWorkspace(canonicalWorkspace, input.desktop, input.client, undoDigest);
+    try {
+      if (applied) {
+        if (undoDigest !== null) {
+          try {
+            rollbackTeamWorkspace(canonicalWorkspace, input.desktop, input.client, undoDigest);
+            rolledBack = true;
+          } catch {
+            rolledBack = false;
+            rollbackFailed = true;
+          }
+        } else {
           rolledBack = true;
-        } catch {
-          rolledBack = false;
-          rollbackFailed = true;
         }
-      } else {
-        rolledBack = true;
       }
+    } finally {
+      process.removeListener('SIGINT', onSignal);
+      process.removeListener('SIGTERM', onSignal);
     }
   }
 

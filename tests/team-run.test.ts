@@ -328,6 +328,9 @@ test('parseTurnResult matches strict final markers and fails closed on prose', (
   assert.equal(parseTurnResult('reviewer', 'Looks good.\nVERDICT: approve'), 'approve');
   assert.equal(parseTurnResult('reviewer', 'Bug.\nVERDICT: block'), 'block');
   assert.equal(parseTurnResult('reviewer', 'I cannot approve this change because it fails tests.'), 'failed');
+  assert.equal(parseTurnResult('reviewer', 'VERDICT: approve\nActually wait, this fails checks.'), 'failed');
+  assert.equal(parseTurnResult('team', 'answer'), 'failed');
+  assert.equal(parseTurnResult('reviewer', 'approve'), 'failed');
   assert.equal(parseTurnResult('team', ''), 'failed');
   assert.equal(parseTurnResult('writer', 'STATUS: approve'), 'failed');
 });
@@ -712,9 +715,123 @@ test('team run validates flags, global settings guard, overrides, policy checks,
     ]);
     assert.equal(pubBlocked.status, 1);
     assert.match(pubBlocked.stderr, /^error: invalid input;/);
+    // Missing-binary check runs AFTER policy checks (empty PATH returns invalid input, not opencode-unavailable)
+    const noOpencodeSame = runCli([
+      'team', 'run',
+      '--desktop', 'included-private',
+      '--workspace', ws.path,
+      '--roster', sameFamily,
+      '--intent', 'change',
+      '--prompt', 'hi',
+      ...flags,
+    ], { PATH: '' });
+    assert.equal(noOpencodeSame.status, 1);
+    assert.match(noOpencodeSame.stderr, /^error: invalid input;/);
   } finally {
     inputsDir.cleanup();
     ws.cleanup();
     xdg.cleanup();
+  }
+});
+
+test('team run strips OpenCode env from --test-cmd, fails past 64 KiB output, and kills SIGTERM-ignoring child before rollback', () => {
+  const inputsDir = makeTempDir('agent-trails-trun-hard-in-');
+  const ws = makeTempDir('agent-trails-trun-hard-ws-');
+  const binDir = makeTempDir('agent-trails-trun-hard-bin-');
+  const shimPath = join(binDir.path, 'opencode');
+  const rosterPath = join(inputsDir.path, 'roster.json');
+  const pidPath = join(inputsDir.path, 'child.pid');
+  try {
+    const { flags } = writeFixtures(inputsDir.path, DEFAULT_ENTRIES);
+    writeDefaultRoster(rosterPath);
+    writeShimOpenCode(binDir.path, shimPath);
+    const pathEnv = `${binDir.path}:${dirname(process.execPath)}:/usr/bin:/bin`;
+
+    // --test-cmd sees neither AGENT_TRAILS_CLIENT nor OPENCODE_* vars
+    writeFileSync(join(ws.path, 'note.txt'), 'initial\n');
+    const envCheckCmd = `${process.execPath} -e "const bad=Object.keys(process.env).filter(k=>k==='AGENT_TRAILS_CLIENT'||k.startsWith('OPENCODE_')); process.exit(bad.length===0?0:1);"`;
+    const envRes = runCli([
+      'team', 'run',
+      '--desktop', 'included-private',
+      '--workspace', ws.path,
+      '--roster', rosterPath,
+      '--intent', 'change',
+      '--prompt', 'check env',
+      '--test-cmd', envCheckCmd,
+      ...flags,
+      '--json',
+    ], { PATH: pathEnv, SHIM_INTENT: 'change' });
+    assert.equal(envRes.status, 0, envRes.stderr);
+    assert.equal(JSON.parse(envRes.stdout).testPassed, true);
+
+    // --test-cmd emitting > 64 KiB fails closed before reviewer
+    writeFileSync(join(ws.path, 'note.txt'), 'initial\n');
+    const bigCmd = `${process.execPath} -e "process.stdout.write('x'.repeat(70000));"`;
+    const bigRes = runCli([
+      'team', 'run',
+      '--desktop', 'included-private',
+      '--workspace', ws.path,
+      '--roster', rosterPath,
+      '--intent', 'change',
+      '--prompt', 'big output',
+      '--test-cmd', bigCmd,
+      ...flags,
+      '--json',
+    ], { PATH: pathEnv, SHIM_INTENT: 'change' });
+    assert.equal(bigRes.status, 1);
+    const bigJson = JSON.parse(bigRes.stdout);
+    assert.equal(bigJson.status, 'stopped');
+    assert.equal(bigJson.reason, 'test-failed');
+    assert.equal(bigJson.testPassed, false);
+    assert.equal(bigJson.rolledBack, true);
+
+    // SIGTERM-ignoring child is SIGKILL'd and exited before rollback completes on timeoutMs
+    const hangShim = `#!/usr/bin/env node
+const fs = require('node:fs');
+process.on('SIGTERM', () => {});
+if (process.env.SHIM_PID_FILE) fs.writeFileSync(process.env.SHIM_PID_FILE, String(process.pid));
+setTimeout(() => {}, 30000);
+`;
+    const hangBin = makeTempDir('agent-trails-trun-hang-bin-');
+    try {
+      const hangPath = join(hangBin.path, 'opencode');
+      writeFileSync(hangPath, hangShim);
+      chmodSync(hangPath, 0o700);
+      const hangRes = runCli([
+        'team', 'run',
+        '--desktop', 'included-private',
+        '--workspace', ws.path,
+        '--roster', rosterPath,
+        '--intent', 'simple',
+        '--prompt', 'hang test',
+        '--timeout-ms', '1000',
+        ...flags,
+        '--json',
+      ], {
+        PATH: `${hangBin.path}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        SHIM_PID_FILE: pidPath,
+      });
+      assert.equal(hangRes.status, 1);
+      const hangJson = JSON.parse(hangRes.stdout);
+      assert.equal(hangJson.status, 'stopped');
+      assert.equal(hangJson.reason, 'timeout');
+      assert.equal(hangJson.rolledBack, true);
+      assert.equal(existsSync(join(ws.path, 'opencode.json')), false);
+      const childPid = Number(readFileSync(pidPath, 'utf8').trim());
+      assert.ok(Number.isInteger(childPid) && childPid > 0);
+      let alive = true;
+      try {
+        process.kill(childPid, 0);
+      } catch {
+        alive = false;
+      }
+      assert.equal(alive, false, 'SIGTERM-ignoring child should be dead before rollback returns');
+    } finally {
+      hangBin.cleanup();
+    }
+  } finally {
+    inputsDir.cleanup();
+    ws.cleanup();
+    binDir.cleanup();
   }
 });

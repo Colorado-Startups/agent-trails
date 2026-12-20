@@ -1024,7 +1024,7 @@ Usage:
   node src/cli.ts team run --desktop GROUP --workspace DIR --roster FILE --intent simple|research|change --prompt TEXT [--test-cmd CMD] [--client opencode-desktop|devin-acp] [--timeout-ms N] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]
 
 Output:
-  --json            Emit aggregate JSON only (omits model IDs, provider names, families, pools, and paths)
+  --json            Emit aggregate JSON only (omits model IDs, provider names, families, pools, prompts, test commands, and paths)
   --help            Show this help
 
 Behavior:
