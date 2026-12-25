@@ -83,8 +83,8 @@ export async function probeTeam({ root, client, connect }) {
       const exact = slot !== null && state.outstanding && step !== undefined &&
         parsed !== null && typeof parsed === 'object' &&
         parsed.model === slot.id.slice(PROVIDER_PREFIX.length) &&
-        req.headers['x-agent-trails-kind'] === 'primary' &&
-        req.headers['x-agent-trails-agent'] === slot.agent &&
+        req.headers['x-codysseus-kind'] === 'primary' &&
+        req.headers['x-codysseus-agent'] === slot.agent &&
         body.includes(slot.marker) &&
         (step.requireBody ?? []).every(fragment => body.includes(fragment)) &&
         ((step.requireTool ?? []).length === 0 || Array.isArray(parsed.messages)) &&

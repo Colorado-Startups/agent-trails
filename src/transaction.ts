@@ -70,7 +70,7 @@ function same(left: FileState, right: FileState): boolean {
 }
 
 function lockPath(root: string): string {
-  return join(root, '.agent-trails.lock');
+  return join(root, '.codysseus.lock');
 }
 
 function validateRoot(root: string): string {
@@ -185,7 +185,7 @@ function hash(parts: readonly unknown[]): string {
 }
 
 function stage(root: string, name: string, content: FileState): string {
-  const temporary = join(root, `.agent-trails-${name}-${randomBytes(8).toString('hex')}.tmp`);
+  const temporary = join(root, `.codysseus-${name}-${randomBytes(8).toString('hex')}.tmp`);
   let created = false;
   let fd: number | null = null;
   try {
@@ -375,8 +375,8 @@ function transactions<K extends string>(
   type Desired = { files: Record<K, FileState>; receipt: FileState };
   type ReceiptCore = Omit<Receipt, 'integrity'>;
 
-  const domain = options.domain ?? 'agent-trails';
-  const receiptFilename = options.receipt ?? '.agent-trails.json';
+  const domain = options.domain ?? 'codysseus';
+  const receiptFilename = options.receipt ?? '.codysseus.json';
 
   function receiptPath(root: string): string {
     return join(root, receiptFilename);
@@ -648,22 +648,22 @@ function transactions<K extends string>(
 }
 
 export const { preview, apply, rollback } = transactions(INVENTORY_GROUPS, (group) => `acp-${group}.json`);
-export const desktopTransaction = transactions(['desktop'] as const, () => 'opencode.json', { domain: 'agent-trails-desktop' });
+export const desktopTransaction = transactions(['desktop'] as const, () => 'opencode.json', { domain: 'codysseus-desktop' });
 export const acpProfilesTransaction = transactions(INVENTORY_GROUPS, (group) => `acp-${group}.json`, {
-  domain: 'agent-trails-acp',
-  receipt: '.agent-trails-acp.json',
+  domain: 'codysseus-acp',
+  receipt: '.codysseus-acp.json',
 });
 export const acpGroupTransactions = {
   'free-private': transactions(['free-private'] as const, () => 'acp-free-private.json', {
-    domain: 'agent-trails-acp-free-private',
-    receipt: '.agent-trails-acp-free-private.json',
+    domain: 'codysseus-acp-free-private',
+    receipt: '.codysseus-acp-free-private.json',
   }),
   'free-public': transactions(['free-public'] as const, () => 'acp-free-public.json', {
-    domain: 'agent-trails-acp-free-public',
-    receipt: '.agent-trails-acp-free-public.json',
+    domain: 'codysseus-acp-free-public',
+    receipt: '.codysseus-acp-free-public.json',
   }),
   'included-private': transactions(['included-private'] as const, () => 'acp-included-private.json', {
-    domain: 'agent-trails-acp-included-private',
-    receipt: '.agent-trails-acp-included-private.json',
+    domain: 'codysseus-acp-included-private',
+    receipt: '.codysseus-acp-included-private.json',
   }),
 } as const;

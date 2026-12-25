@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const port = 47821;
 
 function sandbox() {
-  const rootPath = mkdtempSync(join(tmpdir(), 'agent-trails-team-'));
+  const rootPath = mkdtempSync(join(tmpdir(), 'codysseus-team-'));
   mkdirSync(join(rootPath, 'workspace'));
   chmodSync(join(rootPath, 'workspace'), 0o700);
   return {
@@ -195,9 +195,9 @@ async function teamHarness(options: Record<string, unknown> = {}, env = 'devin-a
     },
     remove() {},
   };
-  const priorClient = process.env.AGENT_TRAILS_CLIENT;
-  if (env === undefined) delete process.env.AGENT_TRAILS_CLIENT;
-  else process.env.AGENT_TRAILS_CLIENT = env;
+  const priorClient = process.env.CODYSSEUS_CLIENT;
+  if (env === undefined) delete process.env.CODYSSEUS_CLIENT;
+  else process.env.CODYSSEUS_CLIENT = env;
   try {
     await plugin.setup({
       app: { version: '2.6.6' },
@@ -222,8 +222,8 @@ async function teamHarness(options: Record<string, unknown> = {}, env = 'devin-a
       },
     });
   } finally {
-    if (priorClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
-    else process.env.AGENT_TRAILS_CLIENT = priorClient;
+    if (priorClient === undefined) delete process.env.CODYSSEUS_CLIENT;
+    else process.env.CODYSSEUS_CLIENT = priorClient;
   }
   const handler = hooks.get('model.request');
   assert.ok(handler);
@@ -278,8 +278,8 @@ test('team plugin gates valid exact worker requests through the authorize endpoi
       id: 'example-vendor/team/writer-a',
       effort: 'medium',
     });
-    assert.equal(event.headers['x-agent-trails-kind'], 'primary');
-    assert.equal(event.headers['x-agent-trails-agent'], 'writer');
+    assert.equal(event.headers['x-codysseus-kind'], 'primary');
+    assert.equal(event.headers['x-codysseus-agent'], 'writer');
   } finally {
     fetchStub.restore();
   }
@@ -371,7 +371,7 @@ test('invalid team options fail closed while ordinary harness stays synchronous'
   const syncEvent = teamRequest({ agent: 'build', model: { id: 'team/lead-a' } });
   const outcome = ordinary.handler(syncEvent);
   assert.equal(outcome instanceof Promise, false);
-  assert.equal(syncEvent.headers['x-agent-trails-kind'], 'primary');
+  assert.equal(syncEvent.headers['x-codysseus-kind'], 'primary');
 });
 
 test('team plugin accepts non-example-vendor workers across groups and enforces exact effort', async () => {

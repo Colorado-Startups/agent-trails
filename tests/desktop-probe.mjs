@@ -20,7 +20,7 @@ const fixtures = [
   ['free-public', 'public/model:2.0', 'Public Model', 'high'],
   ['included-private', 'included-model:3.0', 'Included Model', 'medium'],
 ];
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-trails-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'codysseus-')));
 const workspace = join(root, 'workspace');
 const events = [];
 let expected;
@@ -41,8 +41,8 @@ function completion(call) {
 }
 
 const recorder = createServer(async (req, res) => {
-  const kind = req.headers['x-agent-trails-kind'];
-  const agent = req.headers['x-agent-trails-agent'];
+  const kind = req.headers['x-codysseus-kind'];
+  const agent = req.headers['x-codysseus-agent'];
   let body = '';
   for await (const chunk of req) body += chunk;
   let model;
@@ -78,7 +78,7 @@ function client(group, team = false, port = recorder.address().port) {
     OPENCODE_CONFIG_DIR: join(home, 'settings'), OPENCODE_DB: join(home, 'opencode.db'),
     OPENCODE_DISABLE_AUTOUPDATE: 'true', OPENCODE_DISABLE_MODELS_FETCH: 'true',
     OPENCODE_MODELS_PATH: join(home, 'models.json'), OPENCODE_FLAGS: '-full_codemode',
-    AGENT_TRAILS_CLIENT: 'devin-acp',
+    CODYSSEUS_CLIENT: 'devin-acp',
   };
   // A lower-priority provider must not escape the merged allowlist.
   mkdirSync(join(home, 'config', 'opencode'), { recursive: true });

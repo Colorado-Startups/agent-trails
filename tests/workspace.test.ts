@@ -170,8 +170,8 @@ function assertRedacted(text: string, forbidden: readonly string[]) {
 }
 
 test('real-input workspace preview, apply, static verify, no-op reapply, and byte-exact rollback succeed without leaks', () => {
-  const inputsDir = makeTempDir('agent-trails-ws-in-');
-  const ws = makeTempDir('agent-trails-ws-out-');
+  const inputsDir = makeTempDir('codysseus-ws-in-');
+  const ws = makeTempDir('codysseus-ws-out-');
   const entries: readonly FixtureEntry[] = [
     ['included-private', 'alpha-vendor/model-one', 'medium'],
     ['included-private', 'beta-vendor/model-two', 'default'],
@@ -201,7 +201,7 @@ test('real-input workspace preview, apply, static verify, no-op reapply, and byt
 
     const previewText = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', ws.path, ...flags]);
     assert.equal(previewText.status, 0, previewText.stderr);
-    assert.match(previewText.stdout, /^Agent Trails OpenCode Desktop workspace preview/);
+    assert.match(previewText.stdout, /^Codysseus OpenCode Desktop workspace preview/);
     assert.match(previewText.stdout, /aggregate only/);
     assertRedacted(previewText.stdout + previewText.stderr, canaries);
 
@@ -240,7 +240,7 @@ test('real-input workspace preview, apply, static verify, no-op reapply, and byt
     assert.deepEqual(JSON.parse(applyRes.stdout), { digest: preview.digest, verified: true });
 
     const target = join(ws.path, 'opencode.json');
-    const receipt = join(ws.path, '.agent-trails.json');
+    const receipt = join(ws.path, '.codysseus.json');
     assert.equal(statSync(target).mode & 0o777, 0o600);
     assert.equal(statSync(receipt).mode & 0o777, 0o600);
     const installed = JSON.parse(readFileSync(target, 'utf8')) as {
@@ -295,7 +295,7 @@ test('real-input workspace preview, apply, static verify, no-op reapply, and byt
       '--digest', preview.digest,
     ]);
     assert.equal(rbText.status, 0, rbText.stderr);
-    assert.match(rbText.stdout, /^Agent Trails OpenCode Desktop workspace rollback/);
+    assert.match(rbText.stdout, /^Codysseus OpenCode Desktop workspace rollback/);
     assertRedacted(rbText.stdout + rbText.stderr, canaries);
     assert.equal(existsSync(target), false);
     assert.equal(readFileSync(favorite, 'utf8'), 'favorite-sentinel');
@@ -307,8 +307,8 @@ test('real-input workspace preview, apply, static verify, no-op reapply, and byt
 });
 
 test('workspace enforces blockers, public-clearance binding, and cross-group isolation', () => {
-  const inputsDir = makeTempDir('agent-trails-ws-grp-in-');
-  const ws = makeTempDir('agent-trails-ws-grp-out-');
+  const inputsDir = makeTempDir('codysseus-ws-grp-in-');
+  const ws = makeTempDir('codysseus-ws-grp-out-');
   try {
     const noAcp = writeFixtures(inputsDir.path, [
       ['included-private', 'alpha-vendor/model-one', 'medium'],
@@ -384,10 +384,10 @@ test('workspace enforces blockers, public-clearance binding, and cross-group iso
 });
 
 test('workspace unconditionally rejects global OpenCode settings paths and symlinked parents', () => {
-  const inputsDir = makeTempDir('agent-trails-ws-glob-in-');
-  const xdg = makeTempDir('agent-trails-ws-xdg-', 0o700);
-  const fakeHome = makeTempDir('agent-trails-ws-home-', 0o700);
-  const symParent = makeTempDir('agent-trails-ws-symparent-', 0o700);
+  const inputsDir = makeTempDir('codysseus-ws-glob-in-');
+  const xdg = makeTempDir('codysseus-ws-xdg-', 0o700);
+  const fakeHome = makeTempDir('codysseus-ws-home-', 0o700);
+  const symParent = makeTempDir('codysseus-ws-symparent-', 0o700);
   const xdgGlobal = join(xdg.path, 'opencode');
   const xdgNested = join(xdgGlobal, 'profiles');
   const homeTargets = [
@@ -460,12 +460,12 @@ type PluginContext = {
 };
 
 test('installed workspace plugin allows exact marked client scope and fails closed on unmarked or mismatched launches', async () => {
-  const inputsDir = makeTempDir('agent-trails-ws-plug-in-');
-  const ws = makeTempDir('agent-trails-ws-plug-out-');
+  const inputsDir = makeTempDir('codysseus-ws-plug-in-');
+  const ws = makeTempDir('codysseus-ws-plug-out-');
   const plugin = (await import(pathToFileURL(join(pluginDir, 'index.js')).href)).default as {
     setup: (ctx: PluginContext) => Promise<void>;
   };
-  const priorClient = process.env.AGENT_TRAILS_CLIENT;
+  const priorClient = process.env.CODYSSEUS_CLIENT;
   try {
     const { flags } = writeFixtures(inputsDir.path, [
       ['included-private', 'alpha-vendor/model-one', 'medium'],
@@ -485,8 +485,8 @@ test('installed workspace plugin allows exact marked client scope and fails clos
     assert.ok(options);
 
     async function runPlugin(envClient: string | undefined, version: string, directory: string) {
-      if (envClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
-      else process.env.AGENT_TRAILS_CLIENT = envClient;
+      if (envClient === undefined) delete process.env.CODYSSEUS_CLIENT;
+      else process.env.CODYSSEUS_CLIENT = envClient;
       const catalog = [
         { providerID: 'alpha-vendor', id: 'model-one' },
         { providerID: 'beta-vendor', id: 'model-two' },
@@ -526,8 +526,8 @@ test('installed workspace plugin allows exact marked client scope and fails clos
         headers: {},
       };
       ok.handler(allowedBuild);
-      assert.equal(allowedBuild.headers['x-agent-trails-kind'], 'primary');
-      assert.equal(allowedBuild.headers['x-agent-trails-agent'], 'build');
+      assert.equal(allowedBuild.headers['x-codysseus-kind'], 'primary');
+      assert.equal(allowedBuild.headers['x-codysseus-agent'], 'build');
 
       const allowedPlan: PluginEvent = {
         kind: 'primary',
@@ -536,7 +536,7 @@ test('installed workspace plugin allows exact marked client scope and fails clos
         headers: {},
       };
       ok.handler(allowedPlan);
-      assert.equal(allowedPlan.headers['x-agent-trails-agent'], 'plan');
+      assert.equal(allowedPlan.headers['x-codysseus-agent'], 'plan');
 
       assert.throws(() => ok.handler({ ...allowedBuild, kind: 'title', headers: {} }), /Blocked by ACP profile: title/);
       assert.throws(() => ok.handler({ ...allowedBuild, kind: 'subagent', headers: {} }), /Blocked by ACP profile/);
@@ -566,22 +566,22 @@ test('installed workspace plugin allows exact marked client scope and fails clos
       assert.throws(() => closed.handler({ ...sampleBuild, headers: {} }), /Blocked by ACP profile/);
     }
   } finally {
-    if (priorClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
-    else process.env.AGENT_TRAILS_CLIENT = priorClient;
+    if (priorClient === undefined) delete process.env.CODYSSEUS_CLIENT;
+    else process.env.CODYSSEUS_CLIENT = priorClient;
     inputsDir.cleanup();
     ws.cleanup();
   }
 });
 
 test('workspace rejects overrides, unmanaged targets, insecure mode, symlinks, hardlinks, stale digests, and concurrent edits', () => {
-  const inputsDir = makeTempDir('agent-trails-ws-sec-in-');
+  const inputsDir = makeTempDir('codysseus-ws-sec-in-');
   try {
     const { flags } = writeFixtures(inputsDir.path, [
       ['included-private', 'alpha-vendor/model-one', 'medium'],
     ]);
 
     for (const relative of ['opencode.jsonc', '.opencode']) {
-      const ws = makeTempDir('agent-trails-ws-ov-');
+      const ws = makeTempDir('codysseus-ws-ov-');
       try {
         writeFileSync(join(ws.path, relative), '{}');
         const res = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', ws.path, ...flags, '--json']);
@@ -592,7 +592,7 @@ test('workspace rejects overrides, unmanaged targets, insecure mode, symlinks, h
       }
     }
 
-    const envWs = makeTempDir('agent-trails-ws-env-');
+    const envWs = makeTempDir('codysseus-ws-env-');
     try {
       const res = cli(
         ['setup', 'preview', '--desktop', 'included-private', '--workspace', envWs.path, ...flags, '--json'],
@@ -604,7 +604,7 @@ test('workspace rejects overrides, unmanaged targets, insecure mode, symlinks, h
       envWs.cleanup();
     }
 
-    const unmanagedWs = makeTempDir('agent-trails-ws-unm-');
+    const unmanagedWs = makeTempDir('codysseus-ws-unm-');
     try {
       writeFileSync(join(unmanagedWs.path, 'opencode.json'), '{}');
       const res = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', unmanagedWs.path, ...flags, '--json']);
@@ -614,7 +614,7 @@ test('workspace rejects overrides, unmanaged targets, insecure mode, symlinks, h
       unmanagedWs.cleanup();
     }
 
-    const openWs = makeTempDir('agent-trails-ws-mode-', 0o755);
+    const openWs = makeTempDir('codysseus-ws-mode-', 0o755);
     try {
       const res = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', openWs.path, ...flags, '--json']);
       assert.equal(res.status, 1);
@@ -623,8 +623,8 @@ test('workspace rejects overrides, unmanaged targets, insecure mode, symlinks, h
       openWs.cleanup();
     }
 
-    const realWs = makeTempDir('agent-trails-ws-real-');
-    const linkParent = makeTempDir('agent-trails-ws-link-');
+    const realWs = makeTempDir('codysseus-ws-real-');
+    const linkParent = makeTempDir('codysseus-ws-link-');
     try {
       const sym = join(linkParent.path, 'ws-link');
       symlinkSync(realWs.path, sym);
@@ -636,7 +636,7 @@ test('workspace rejects overrides, unmanaged targets, insecure mode, symlinks, h
       linkParent.cleanup();
     }
 
-    const hardWs = makeTempDir('agent-trails-ws-hard-');
+    const hardWs = makeTempDir('codysseus-ws-hard-');
     try {
       const src = join(hardWs.path, 'source.json');
       writeFileSync(src, '{}');
@@ -648,7 +648,7 @@ test('workspace rejects overrides, unmanaged targets, insecure mode, symlinks, h
       hardWs.cleanup();
     }
 
-    const txWs = makeTempDir('agent-trails-ws-tx-');
+    const txWs = makeTempDir('codysseus-ws-tx-');
     try {
       const p1 = cli(['setup', 'preview', '--desktop', 'included-private', '--workspace', txWs.path, ...flags, '--json']);
       assert.equal(p1.status, 0, p1.stderr);
@@ -724,8 +724,8 @@ test('workspace CLI rejects invalid flag combinations without path leaks', () =>
 });
 
 test('real-input team workspace preview, apply, verify, redact, isolate rollback, and restore succeed', () => {
-  const inputsDir = makeTempDir('agent-trails-wsteam-in-');
-  const ws = makeTempDir('agent-trails-wsteam-out-');
+  const inputsDir = makeTempDir('codysseus-wsteam-in-');
+  const ws = makeTempDir('codysseus-wsteam-out-');
   const entries: readonly FixtureEntry[] = [
     ['included-private', 'alpha-vendor/lead-one', 'default'],
     ['included-private', 'alpha-vendor/research-one', 'default'],
@@ -770,7 +770,7 @@ test('real-input team workspace preview, apply, verify, redact, isolate rollback
 
     const previewText = cli(['setup', 'preview', ...baseArgs]);
     assert.equal(previewText.status, 0, previewText.stderr);
-    assert.match(previewText.stdout, /^Agent Trails Team workspace preview/);
+    assert.match(previewText.stdout, /^Codysseus Team workspace preview/);
     assert.match(previewText.stdout, /aggregate only/);
     assertRedacted(previewText.stdout + previewText.stderr, canaries);
 
@@ -845,7 +845,7 @@ test('real-input team workspace preview, apply, verify, redact, isolate rollback
     );
 
     // No-op reapply preserves receipt.
-    const receipt = join(ws.path, '.agent-trails.json');
+    const receipt = join(ws.path, '.codysseus.json');
     const receiptBefore = readFileSync(receipt);
     const repeatPreview = JSON.parse(cli(['setup', 'preview', ...baseArgs, '--json']).stdout) as typeof preview;
     assert.equal(repeatPreview.changes[0]?.action, 'unchanged');
@@ -867,7 +867,7 @@ test('real-input team workspace preview, apply, verify, redact, isolate rollback
 
     const okRollback = cli(['setup', 'rollback', '--desktop', 'included-private', '--workspace', ws.path, '--team', '--digest', preview.digest]);
     assert.equal(okRollback.status, 0, okRollback.stderr);
-    assert.match(okRollback.stdout, /^Agent Trails Team workspace rollback/);
+    assert.match(okRollback.stdout, /^Codysseus Team workspace rollback/);
     assertRedacted(okRollback.stdout + okRollback.stderr, canaries);
     assert.equal(existsSync(target), false);
   } finally {
@@ -877,9 +877,9 @@ test('real-input team workspace preview, apply, verify, redact, isolate rollback
 });
 
 test('real-input team workspace enforces policy checks, global guard, public clearance, and flag rules', () => {
-  const inputsDir = makeTempDir('agent-trails-wsteam-pol-in-');
-  const ws = makeTempDir('agent-trails-wsteam-pol-out-');
-  const xdg = makeTempDir('agent-trails-wsteam-xdg-');
+  const inputsDir = makeTempDir('codysseus-wsteam-pol-in-');
+  const ws = makeTempDir('codysseus-wsteam-pol-out-');
+  const xdg = makeTempDir('codysseus-wsteam-xdg-');
   const xdgGlobal = join(xdg.path, 'opencode');
   mkdirSync(xdgGlobal, { recursive: true });
   chmodSync(xdgGlobal, 0o700);
@@ -978,12 +978,12 @@ test('real-input team workspace enforces policy checks, global guard, public cle
 });
 
 test('installed real-input team workspace plugin allows marked requests via gate and fails closed otherwise', async () => {
-  const inputsDir = makeTempDir('agent-trails-wsteam-plug-in-');
-  const ws = makeTempDir('agent-trails-wsteam-plug-out-');
+  const inputsDir = makeTempDir('codysseus-wsteam-plug-in-');
+  const ws = makeTempDir('codysseus-wsteam-plug-out-');
   const plugin = (await import(pathToFileURL(join(pluginDir, 'index.js')).href)).default as {
     setup: (ctx: PluginContext) => Promise<void>;
   };
-  const priorClient = process.env.AGENT_TRAILS_CLIENT;
+  const priorClient = process.env.CODYSSEUS_CLIENT;
   try {
     const entries: readonly FixtureEntry[] = [
       ['included-private', 'alpha-vendor/lead-one', 'default'],
@@ -1010,8 +1010,8 @@ test('installed real-input team workspace plugin allows marked requests via gate
       assert.ok(options);
 
       const load = async (envClient: string | undefined, version: string, directory: string) => {
-        if (envClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
-        else process.env.AGENT_TRAILS_CLIENT = envClient;
+        if (envClient === undefined) delete process.env.CODYSSEUS_CLIENT;
+        else process.env.CODYSSEUS_CLIENT = envClient;
         const removed: string[] = [];
         const hooks = new Map<string, (event: PluginEvent & { sessionID?: string }) => unknown>();
         await plugin.setup({
@@ -1053,7 +1053,7 @@ test('installed real-input team workspace plugin allows marked requests via gate
           fetchStub.setStatus(204);
           const ev: PluginEvent & { sessionID: string } = { kind: 'primary', agent: 'writer', sessionID: 's-1', model: { providerID: 'beta-vendor', id: 'writer-one', variant: 'medium' }, headers: {} };
           await ok.handler(ev);
-          assert.equal(ev.headers['x-agent-trails-agent'], 'writer');
+          assert.equal(ev.headers['x-codysseus-agent'], 'writer');
           fetchStub.setStatus(403);
           await assert.rejects(async () => { await ok.handler({ ...ev, headers: {} }); }, /Blocked by ACP profile/);
         }
@@ -1072,8 +1072,8 @@ test('installed real-input team workspace plugin allows marked requests via gate
       assert.equal(cli(['setup', 'rollback', '--desktop', 'included-private', '--workspace', ws.path, '--team', '--client', client, '--digest', prev.digest, '--json']).status, 0);
     }
   } finally {
-    if (priorClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
-    else process.env.AGENT_TRAILS_CLIENT = priorClient;
+    if (priorClient === undefined) delete process.env.CODYSSEUS_CLIENT;
+    else process.env.CODYSSEUS_CLIENT = priorClient;
     inputsDir.cleanup();
     ws.cleanup();
   }

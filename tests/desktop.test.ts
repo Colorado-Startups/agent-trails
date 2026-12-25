@@ -27,7 +27,7 @@ function cli(args: readonly string[], env: NodeJS.ProcessEnv = {}) {
 }
 
 function sandbox() {
-  const rootPath = mkdtempSync(join(tmpdir(), 'agent-trails-desktop-'));
+  const rootPath = mkdtempSync(join(tmpdir(), 'codysseus-desktop-'));
   mkdirSync(join(rootPath, 'workspace'));
   chmodSync(join(rootPath, 'workspace'), 0o700);
   return {
@@ -83,7 +83,7 @@ test('desktop preview selects one private profile without public clearance, reda
 
     const text = cli(['setup', 'preview', ...argsFor(box.root, 'free-private')]);
     assert.equal(text.status, 0, text.stderr);
-    assert.match(text.stdout, /^Agent Trails synthetic OpenCode Desktop sandbox preview/);
+    assert.match(text.stdout, /^Codysseus synthetic OpenCode Desktop sandbox preview/);
   } finally {
     box.cleanup();
   }
@@ -316,7 +316,7 @@ test('stale edits invalidate apply, no-op reapply preserves receipt, and group s
     const first = preview(box.root, 'free-private');
     assert.equal(apply(box.root, 'free-private', first.digest).status, 0);
     const initialBytes = readFileSync(target(box.root), 'utf8');
-    const receiptPath = join(box.root, 'workspace', '.agent-trails.json');
+    const receiptPath = join(box.root, 'workspace', '.codysseus.json');
     const receiptBefore = readFileSync(receiptPath);
 
     const second = preview(box.root, 'free-private');

@@ -634,7 +634,7 @@ test('CLI rank demo JSON emits detailed rows, picks, and summary', () => {
 });
 
 test('CLI real text is aggregate only and does not leak model IDs, unlike explicit JSON', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-trails-rank-'));
+  const dir = mkdtempSync(join(tmpdir(), 'codysseus-rank-'));
   try {
     const secretId = 'secret-vendor/secret-model';
     const catalog = catalogOf([['free-private', secretId]]);
@@ -676,7 +676,7 @@ test('CLI rank rejects repeated, invalid, and mixed arguments without partial ou
 });
 
 test('CLI rank invalid input errors are redacted and produce no partial output', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-trails-bad-rank-'));
+  const dir = mkdtempSync(join(tmpdir(), 'codysseus-bad-rank-'));
   const canary = 'secret-input-canary';
   try {
     writeFileSync(join(dir, 'catalog.json'), JSON.stringify(catalogOf([['free-private', 'vendor/model:1']])));
@@ -693,7 +693,7 @@ test('CLI rank invalid input errors are redacted and produce no partial output',
 });
 
 test('CLI rank filters real inputs without evidence and keeps text aggregate-only', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-trails-filter-'));
+  const dir = mkdtempSync(join(tmpdir(), 'codysseus-filter-'));
   try {
     const catalog = catalogOf([
       ['free-private', 'alpha/one:free'],
@@ -821,7 +821,7 @@ test('rejects catalog listings whose access is not unverified', () => {
 });
 
 test('CLI rank missing input file fails without partial output or path leaks', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-trails-missing-rank-'));
+  const dir = mkdtempSync(join(tmpdir(), 'codysseus-missing-rank-'));
   const canary = 'secret-missing-catalog-canary.json';
   const missingCatalogPath = join(dir, canary);
   const pricesPath = join(dir, 'prices.json');

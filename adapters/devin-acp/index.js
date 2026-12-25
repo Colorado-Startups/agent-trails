@@ -47,11 +47,11 @@ function validTeamOptions(options) {
 }
 
 export default {
-  id: 'agent-trails.devin-acp',
+  id: 'codysseus.devin-acp',
   async setup(ctx) {
     const client = ctx.options.client === undefined ? 'devin-acp' : ctx.options.client;
     const base = (client === 'devin-acp' || client === 'opencode-desktop') &&
-      process.env.AGENT_TRAILS_CLIENT === client &&
+      process.env.CODYSSEUS_CLIENT === client &&
       VERIFIED_VERSIONS.includes(ctx.app.version) &&
       ctx.location.directory === ctx.options.workspace;
     const teamRequested = ctx.options.teamPort !== undefined;
@@ -99,8 +99,8 @@ export default {
           body: JSON.stringify({ sessionID: event.sessionID, agent: event.agent, id: key, effort }),
         });
         if (response.status !== 204) blocked(event.kind);
-        event.headers['x-agent-trails-kind'] = event.kind;
-        event.headers['x-agent-trails-agent'] = event.agent;
+        event.headers['x-codysseus-kind'] = event.kind;
+        event.headers['x-codysseus-agent'] = event.agent;
       });
       return;
     }
@@ -117,8 +117,8 @@ export default {
       ) {
         blocked(event.kind);
       }
-      event.headers['x-agent-trails-kind'] = event.kind;
-      event.headers['x-agent-trails-agent'] = event.agent;
+      event.headers['x-codysseus-kind'] = event.kind;
+      event.headers['x-codysseus-agent'] = event.agent;
     });
   },
 };

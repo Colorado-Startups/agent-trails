@@ -28,7 +28,7 @@ let stop;
 let phase = 'version';
 
 function temporary() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-trails-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'codysseus-')));
   roots.push(root);
   return root;
 }
@@ -57,7 +57,7 @@ async function project(marker, group) {
     let model;
     try { model = JSON.parse(body).model; } catch { /* Malformed traffic is prohibited. */ }
     const allowed = p.agent && req.method === 'POST' && req.url === '/v1/chat/completions' &&
-      req.headers['x-agent-trails-kind'] === 'primary' && req.headers['x-agent-trails-agent'] === p.agent &&
+      req.headers['x-codysseus-kind'] === 'primary' && req.headers['x-codysseus-agent'] === p.agent &&
       model === profiles[p.group][0] && body.includes(marker) &&
       !projects.some(other => other !== p && body.includes(other.marker));
     if (!allowed) {
@@ -102,7 +102,7 @@ async function start(home) {
     OPENCODE_DB: join(home, 'opencode.db'), OPENCODE_TEST_HOME: home,
     OPENCODE_PASSWORD: lease, OPENCODE_DISABLE_AUTOUPDATE: 'true', OPENCODE_DISABLE_MODELS_FETCH: 'true',
     OPENCODE_MODELS_PATH: join(home, 'models.json'), OPENCODE_FLAGS: '-full_codemode',
-    AGENT_TRAILS_CLIENT: 'opencode-desktop',
+    CODYSSEUS_CLIENT: 'opencode-desktop',
   };
   const policy = `(version 1)(allow default)(deny network-outbound)
     (allow network-outbound (remote ip "localhost:*") (remote unix-socket))
@@ -169,7 +169,7 @@ async function pluginReady(api, directory) {
   const deadline = Date.now() + 10000;
   for (;;) {
     const plugins = await api('plugin', undefined, directory);
-    const scoped = plugins.find(item => item.id === 'agent-trails.devin-acp');
+    const scoped = plugins.find(item => item.id === 'codysseus.devin-acp');
     if (scoped?.state.status === 'active') {
       assert.ok(scoped.source.type === 'local' && scoped.source.path === plugin);
       return;

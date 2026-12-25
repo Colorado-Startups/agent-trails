@@ -327,7 +327,7 @@ test('CLI setup demo exposes only synthetic details in text and exact profile JS
 });
 
 test('CLI setup real text and JSON stay aggregate without identifiers or paths', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-trails-setup-'));
+  const dir = mkdtempSync(join(tmpdir(), 'codysseus-setup-'));
   const secretId = 'secret-vendor/secret-model';
   try {
     const entries = [['free-private', secretId]] as const;
@@ -385,7 +385,7 @@ test('CLI setup rejects repeated, mixed, and unknown flags without partial outpu
 });
 
 test('CLI setup invalid input errors are redacted and produce no partial output', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-trails-bad-setup-'));
+  const dir = mkdtempSync(join(tmpdir(), 'codysseus-bad-setup-'));
   const canary = 'secret-setup-canary';
   try {
     writeFileSync(join(dir, 'catalog.json'), JSON.stringify(catalogOf([['free-private', 'vendor/model:1']])));

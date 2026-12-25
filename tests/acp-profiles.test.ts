@@ -192,9 +192,9 @@ const PARTIAL_QUALIFIED: readonly FixtureEntry[] = [
 ];
 
 test('all-3 ACP profiles preview, apply, statically verify, re-preview unchanged, rollback, and re-apply', () => {
-  const fixtures = makeTempDir('agent-trails-acp-fix-');
-  const acpDir = makeTempDir('agent-trails-acp-dir-');
-  const workspace = makeTempDir('agent-trails-acp-ws-');
+  const fixtures = makeTempDir('codysseus-acp-fix-');
+  const acpDir = makeTempDir('codysseus-acp-dir-');
+  const workspace = makeTempDir('codysseus-acp-ws-');
   try {
     const { flags } = writeFixtures(fixtures.path, ALL_THREE);
     const canaries = [
@@ -228,7 +228,7 @@ test('all-3 ACP profiles preview, apply, statically verify, re-preview unchanged
     const previewText = cli(['setup', 'preview', ...base]);
     assert.equal(previewText.status, 0, previewText.stderr);
     assertNoLeaks(previewText.stdout + previewText.stderr, canaries);
-    assert.equal(previewText.stdout.includes('AGENT_TRAILS_CLIENT=devin-acp'), true);
+    assert.equal(previewText.stdout.includes('CODYSSEUS_CLIENT=devin-acp'), true);
 
     const applyRes = cli(['setup', 'apply', ...base, '--digest', preview.digest, '--json']);
     assert.equal(applyRes.status, 0, applyRes.stderr);
@@ -270,7 +270,7 @@ test('all-3 ACP profiles preview, apply, statically verify, re-preview unchanged
         .digest('hex');
       assert.equal(installedDigest, pluginDigest);
     }
-    assert.equal(statSync(join(acpDir.path, '.agent-trails-acp.json')).mode & 0o777, 0o600);
+    assert.equal(statSync(join(acpDir.path, '.codysseus-acp.json')).mode & 0o777, 0o600);
 
     const rePreview = cli(['setup', 'preview', ...base, '--json']);
     assert.equal(rePreview.status, 0, rePreview.stderr);
@@ -306,9 +306,9 @@ test('all-3 ACP profiles preview, apply, statically verify, re-preview unchanged
 });
 
 test('blocked groups fail closed in all-3 mode while --group selects a qualified group cleanly', () => {
-  const fixtures = makeTempDir('agent-trails-acp-fix-');
-  const acpDir = makeTempDir('agent-trails-acp-dir-');
-  const workspace = makeTempDir('agent-trails-acp-ws-');
+  const fixtures = makeTempDir('codysseus-acp-fix-');
+  const acpDir = makeTempDir('codysseus-acp-dir-');
+  const workspace = makeTempDir('codysseus-acp-ws-');
   try {
     const { flags } = writeFixtures(fixtures.path, PARTIAL_QUALIFIED);
     const canaries = [
@@ -349,7 +349,7 @@ test('blocked groups fail closed in all-3 mode while --group selects a qualified
     assert.equal(applyRes.status, 0, applyRes.stderr);
     assert.deepEqual(JSON.parse(applyRes.stdout), { digest: preview.digest, verified: true });
     assert.equal(statSync(join(acpDir.path, 'acp-included-private.json')).mode & 0o777, 0o600);
-    assert.equal(statSync(join(acpDir.path, '.agent-trails-acp-included-private.json')).mode & 0o777, 0o600);
+    assert.equal(statSync(join(acpDir.path, '.codysseus-acp-included-private.json')).mode & 0o777, 0o600);
     assert.equal(existsSync(join(acpDir.path, 'acp-free-private.json')), false);
     assert.equal(existsSync(join(acpDir.path, 'acp-free-public.json')), false);
 
@@ -373,9 +373,9 @@ test('blocked groups fail closed in all-3 mode while --group selects a qualified
 });
 
 test('per-group receipts stay isolated and unmanaged pre-existing files are rejected', () => {
-  const fixtures = makeTempDir('agent-trails-acp-fix-');
-  const acpDir = makeTempDir('agent-trails-acp-dir-');
-  const workspace = makeTempDir('agent-trails-acp-ws-');
+  const fixtures = makeTempDir('codysseus-acp-fix-');
+  const acpDir = makeTempDir('codysseus-acp-dir-');
+  const workspace = makeTempDir('codysseus-acp-ws-');
   try {
     const { flags } = writeFixtures(fixtures.path, ALL_THREE);
     const base = ['--acp-dir', acpDir.path, '--workspace', workspace.path, ...flags];
@@ -409,7 +409,7 @@ test('per-group receipts stay isolated and unmanaged pre-existing files are reje
     assert.equal(unmanaged.stderr.trim(), 'error: transaction concurrent-edit');
 
     // Fresh dir with pre-existing unmanaged file is rejected as unmanaged-target.
-    const freshDir = makeTempDir('agent-trails-acp-fresh-');
+    const freshDir = makeTempDir('codysseus-acp-fresh-');
     try {
       writeFileSync(join(freshDir.path, 'acp-included-private.json'), '{}');
       const freshUnmanaged = cli(['setup', 'preview', '--acp-dir', freshDir.path, '--workspace', workspace.path, ...flags, '--group', 'included-private', '--json']);
@@ -420,7 +420,7 @@ test('per-group receipts stay isolated and unmanaged pre-existing files are reje
     }
 
     // Reverse isolation: all-3 applied rejects subsequent --group preview.
-    const allDir = makeTempDir('agent-trails-acp-all-');
+    const allDir = makeTempDir('codysseus-acp-all-');
     try {
       const allBase = ['--acp-dir', allDir.path, '--workspace', workspace.path, ...flags, '--public-cleared'];
       const allPreview = JSON.parse(cli(['setup', 'preview', ...allBase, '--json']).stdout) as PreviewPayload;
@@ -439,11 +439,11 @@ test('per-group receipts stay isolated and unmanaged pre-existing files are reje
 });
 
 test('strict target validation rejects symlinks, insecure modes, global dirs, overrides, and env vars', () => {
-  const fixtures = makeTempDir('agent-trails-acp-fix-');
-  const acpDir = makeTempDir('agent-trails-acp-dir-');
-  const looseDir = makeTempDir('agent-trails-acp-loose-', 0o755);
-  const workspace = makeTempDir('agent-trails-acp-ws-');
-  const fakeHome = makeTempDir('agent-trails-acp-home-');
+  const fixtures = makeTempDir('codysseus-acp-fix-');
+  const acpDir = makeTempDir('codysseus-acp-dir-');
+  const looseDir = makeTempDir('codysseus-acp-loose-', 0o755);
+  const workspace = makeTempDir('codysseus-acp-ws-');
+  const fakeHome = makeTempDir('codysseus-acp-home-');
   try {
     const { flags } = writeFixtures(fixtures.path, ALL_THREE);
     const linkDir = join(fixtures.path, 'acp-link');
@@ -551,10 +551,10 @@ test('strict target validation rejects symlinks, insecure modes, global dirs, ov
 });
 
 test('digest binding, concurrent edits, mode tampering, and hardlink targets fail closed', () => {
-  const fixtures = makeTempDir('agent-trails-acp-fix-');
-  const acpDir = makeTempDir('agent-trails-acp-dir-');
-  const workspaceA = makeTempDir('agent-trails-acp-wsa-');
-  const workspaceB = makeTempDir('agent-trails-acp-wsb-');
+  const fixtures = makeTempDir('codysseus-acp-fix-');
+  const acpDir = makeTempDir('codysseus-acp-dir-');
+  const workspaceA = makeTempDir('codysseus-acp-wsa-');
+  const workspaceB = makeTempDir('codysseus-acp-wsb-');
   try {
     const { flags } = writeFixtures(fixtures.path, ALL_THREE);
     const baseA = ['--acp-dir', acpDir.path, '--workspace', workspaceA.path, ...flags, '--group', 'included-private'];
@@ -575,7 +575,7 @@ test('digest binding, concurrent edits, mode tampering, and hardlink targets fai
     chmodSync(target, 0o600);
 
     // Hardlink target fails preview.
-    const altDir = makeTempDir('agent-trails-acp-alt-');
+    const altDir = makeTempDir('codysseus-acp-alt-');
     try {
       const src = join(altDir.path, 'src');
       writeFileSync(src, '{}');
@@ -599,8 +599,8 @@ test('digest binding, concurrent edits, mode tampering, and hardlink targets fai
 });
 
 test('CLI argument matrix rejects conflicting or invalid --acp-dir and --group flags', () => {
-  const acpDir = makeTempDir('agent-trails-acp-dir-');
-  const workspace = makeTempDir('agent-trails-acp-ws-');
+  const acpDir = makeTempDir('codysseus-acp-dir-');
+  const workspace = makeTempDir('codysseus-acp-ws-');
   try {
     const conflicts: string[][] = [
       ['setup', 'preview', '--acp-dir', acpDir.path, '--workspace', workspace.path, '--demo'],
@@ -629,9 +629,9 @@ test('CLI argument matrix rejects conflicting or invalid --acp-dir and --group f
 });
 
 test('validateWorkspaceScope preserves non-NUL control-char workspace rollback compatibility while ACP scope rejects it', () => {
-  const fixtures = makeTempDir('agent-trails-acp-fix-');
-  const acpDir = makeTempDir('agent-trails-acp-dir-');
-  const tabParent = makeTempDir('agent-trails-acp-tab-');
+  const fixtures = makeTempDir('codysseus-acp-fix-');
+  const acpDir = makeTempDir('codysseus-acp-dir-');
+  const tabParent = makeTempDir('codysseus-acp-tab-');
   const tabWs = join(tabParent.path, 'ws\tname');
   mkdirSync(tabWs, { mode: 0o700 });
   chmodSync(tabWs, 0o700);
