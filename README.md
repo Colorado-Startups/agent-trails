@@ -1,4 +1,4 @@
-# Agent Trails
+# Codysseus
 
 | ✅ Quickstart | 📦 Output |
 | --- | --- |
@@ -49,7 +49,7 @@ Real setup output redacts model identifiers and input paths. `--public-cleared` 
 Requires Python 3 for digest extraction.
 
 ```sh
-root=$(mktemp -d "${TMPDIR:-/tmp}/agent-trails-demo-XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/codysseus-demo-XXXXXX")
 mkdir -m 700 "$root/workspace"
 preview=$(node src/cli.ts setup preview --demo --public-cleared --sandbox "$root" --port 49152 --json)
 digest=$(printf '%s' "$preview" | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
@@ -86,7 +86,7 @@ The sandbox rejects non-demo input, non-synthetic providers, profile blockers, u
 | --- | --- |
 | Target scope | Requires an existing non-symlink directory owned by the current user with no group/other permission bits (`0700` or stricter); rejects root and home directories |
 | Global settings guard | Unconditionally rejects real OpenCode global settings directories (`~/.config/opencode`, `~/.opencode`, `~/Library/Application Support/opencode`, `$XDG_CONFIG_HOME/opencode`, and children) because project-scoped `opencode.json` binds the plugin to one workspace directory and would block models in other projects |
-| Activation (fail-closed) | OpenCode `2.6.3` or `2.6.6` must be launched with `AGENT_TRAILS_CLIENT=opencode-desktop` for the scoped workspace config; unmarked Desktop launches intentionally fail closed by removing all models and blocking all requests so unmanaged launches cannot bypass profile scope |
+| Activation (fail-closed) | OpenCode `2.6.3` or `2.6.6` must be launched with `CODYSSEUS_CLIENT=opencode-desktop` for the scoped workspace config; unmarked Desktop launches intentionally fail closed by removing all models and blocking all requests so unmanaged launches cannot bypass profile scope |
 | Policy & plugin | Denies `provider.use`, `mcp.use`, and `websearch.use`, allows only verified providers from the chosen group, sets `update: "disable"`, and pins `adapters/devin-acp/` by SHA-256 with `client: "opencode-desktop"` |
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
 | Overrides & undo | Rejects `opencode.jsonc`, `.opencode`, unmanaged `opencode.json`, and `OPENCODE_*CONFIG*` environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity and group match |
@@ -103,9 +103,9 @@ The sandbox rejects non-demo input, non-synthetic providers, profile blockers, u
 | --- | --- |
 | Target scope | Requires existing non-symlink `DIR` and `--workspace` owned by the current user with no group/other permission bits (`0700` or stricter); rejects root and home directories |
 | Global settings guard | Unconditionally rejects global OpenCode, Devin, and Windsurf directories (`~/.config/opencode`, `~/.opencode`, `~/Library/Application Support/opencode`, `$XDG_CONFIG_HOME/opencode`, `~/.windsurf`, `~/.devin`, `~/Library/Application Support/Devin`, `~/Library/Application Support/Windsurf`, and children) |
-| Group selection | Omitting `--group` targets all three `acp-{free-private,free-public,included-private}.json` files via per-file atomic replace and fails closed if any group is blocked (an abrupt `SIGKILL` mid-commit leaves `.agent-trails.lock` and fails closed for manual cleanup); passing `--group GROUP` targets only `acp-GROUP.json` with an isolated receipt (`.agent-trails-acp-GROUP.json`) |
+| Group selection | Omitting `--group` targets all three `acp-{free-private,free-public,included-private}.json` files via per-file atomic replace and fails closed if any group is blocked (an abrupt `SIGKILL` mid-commit leaves `.codysseus.lock` and fails closed for manual cleanup); passing `--group GROUP` targets only `acp-GROUP.json` with an isolated receipt (`.codysseus-acp-GROUP.json`) |
 | Least-privilege policies | Denies `provider.use`, `mcp.use`, and `websearch.use`, allows only verified providers from the group, sets `update: "disable"`, omits any `providers` block, and pins `adapters/devin-acp/` by SHA-256 with `client: "devin-acp"` |
-| Activation (fail-closed) | OpenCode `2.6.3` or `2.6.6` must be launched with `AGENT_TRAILS_CLIENT=devin-acp` for the scoped workspace; unmarked launches fail closed by removing all models and blocking all requests |
+| Activation (fail-closed) | OpenCode `2.6.3` or `2.6.6` must be launched with `CODYSSEUS_CLIENT=devin-acp` for the scoped workspace; unmarked launches fail closed by removing all models and blocking all requests |
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, labels, and paths |
 | Overrides & undo | Rejects `opencode.json`, `opencode.jsonc`, `.opencode`, unmanaged selected `acp-*.json`, and desktop `OPENCODE_*` config environment overrides on preview/apply; rollback bypasses overlays while enforcing receipt integrity, `client: "devin-acp"`, and group match |
 
@@ -121,7 +121,7 @@ The roster file is `{ "version": 1, "workers": [...] }` where each worker has ex
 
 | Contract | Meaning |
 | --- | --- |
-| Fail-closed gate | `adapters/devin-acp/` requires OpenCode `2.6.3` or `2.6.6`, matching `AGENT_TRAILS_CLIENT`, exact workspace directory, exact `(agent, id, effort)` match, and HTTP `204` from `POST http://127.0.0.1:<port>/team/authorize` (`createTeamGate` in `src/team.ts`) |
+| Fail-closed gate | `adapters/devin-acp/` requires OpenCode `2.6.3` or `2.6.6`, matching `CODYSSEUS_CLIENT`, exact workspace directory, exact `(agent, id, effort)` match, and HTTP `204` from `POST http://127.0.0.1:<port>/team/authorize` (`createTeamGate` in `src/team.ts`) |
 | Least-privilege policies | Denies `provider.use`, `mcp.use`, and `websearch.use`, allowing only providers referenced by the validated roster; omits any `providers` block |
 | Agent permissions | `team` denies all tools (`steps: 1`); `research` and `reviewer` allow `read` only; `writer` allows `edit` only; `shell`, `subagent`, and `external_directory` remain denied across all specialist and manual modes |
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, families, pools, and paths |
@@ -136,8 +136,8 @@ The roster file is `{ "version": 1, "workers": [...] }` where each worker has ex
 | Contract | Meaning |
 | --- | --- |
 | Loopback gate | Starts `createTeamGate(0)` on `127.0.0.1`, applies the team workspace with the bound port, and closes the gate before rollback |
-| Fresh primary sessions | Runs `opencode run --standalone --archived --session <id> --agent <agent> --model <model> --format json` per handoff on verified OpenCode `2.6.3` or `2.6.6` with `AGENT_TRAILS_CLIENT` matching `--client`; appends `#<effort>` only for non-default effort |
-| Bounded host test | Optional `--test-cmd` (allowed only on `--intent change`) is tokenized without a shell, rejects unquoted shell metacharacters, strips `OPENCODE_*` and `AGENT_TRAILS_CLIENT`, limits stdout and stderr volume (aborts past 64 KiB), and stops before review on failure |
+| Fresh primary sessions | Runs `opencode run --standalone --archived --session <id> --agent <agent> --model <model> --format json` per handoff on verified OpenCode `2.6.3` or `2.6.6` with `CODYSSEUS_CLIENT` matching `--client`; appends `#<effort>` only for non-default effort |
+| Bounded host test | Optional `--test-cmd` (allowed only on `--intent change`) is tokenized without a shell, rejects unquoted shell metacharacters, strips `OPENCODE_*` and `CODYSSEUS_CLIENT`, limits stdout and stderr volume (aborts past 64 KiB), and stops before review on failure |
 | Strict zero-cost abort | Every `step_finish` event must report finite numeric `cost === 0`; any nonzero, null, or missing cost disarms the gate, terminates the child process immediately, and exits with `status: "stopped"` and `reason: "nonzero-cost"` |
 | Strict redaction | Text and `--json` stdout/stderr remain aggregate-only and omit model IDs, provider names, families, pools, prompts, test commands, and paths |
 | Guaranteed rollback | Restores prior workspace state via `rollbackTeamWorkspace` inside `finally`, including on errors, failed checks, cost aborts, and `SIGINT`/`SIGTERM` |
@@ -155,13 +155,13 @@ The roster file is `{ "version": 1, "workers": [...] }` where each worker has ex
 | Undo | One-step undo only, scoped by the receipt inside the same private workspace |
 | Probe | `node tests/opencode-probe.mjs` runs two projects on one isolated macOS Desktop backend, with separate loopback recorders |
 | Expected diagnostic | On OpenCode 2.6.3 or 2.6.6, the synthetic loopback probe passes profile switch, reload, restart, session checks and rollback with 15 allowed requests and 0 prohibited requests. |
-| Native proof | Not established. The probe sets `AGENT_TRAILS_CLIENT=opencode-desktop` only in its test process and does not test the native picker, favorites, or UI behavior. |
+| Native proof | Not established. The probe sets `CODYSSEUS_CLIENT=opencode-desktop` only in its test process and does not test the native picker, favorites, or UI behavior. |
 | Scope | Synthetic loopback fixtures only, never a real project or provider. |
 
 Never point these commands at real projects, real settings directories, reused sessions, or existing OpenCode state. Use fresh temporary workspaces and fresh sessions only. Requires Python 3 for digest extraction.
 
 ```sh
-root=$(mktemp -d "${TMPDIR:-/tmp}/agent-trails-desktop-XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/codysseus-desktop-XXXXXX")
 mkdir -m 700 "$root/workspace"
 group=free-private
 preview=$(node src/cli.ts setup preview --desktop "$group" --demo --sandbox "$root" --port 49152 --json)

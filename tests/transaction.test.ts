@@ -25,7 +25,7 @@ import {
 import type { Group } from '../src/types.ts';
 
 function sandbox() {
-  const root = mkdtempSync(join(tmpdir(), 'agent-trails-transaction-'));
+  const root = mkdtempSync(join(tmpdir(), 'codysseus-transaction-'));
   return {
     root,
     cleanup() {
@@ -51,11 +51,11 @@ function readTarget(root: string, group: Group): string {
 }
 
 function receiptPath(root: string): string {
-  return join(root, '.agent-trails.json');
+  return join(root, '.codysseus.json');
 }
 
 function lockPath(root: string): string {
-  return join(root, '.agent-trails.lock');
+  return join(root, '.codysseus.lock');
 }
 
 function errorCode(error: unknown): string {
@@ -242,7 +242,7 @@ test('no-op reapply verifies but preserves the receipt, then rollback restores a
 
     rollback(box.root, first.digest);
     assert.deepEqual(readdirSync(box.root).filter((name) => name.startsWith('acp-')), []);
-    assert.equal(readdirSync(box.root).includes('.agent-trails.json'), true);
+    assert.equal(readdirSync(box.root).includes('.codysseus.json'), true);
     assert.throws(
       () => rollback(box.root, first.digest),
       (error: unknown) => errorCode(error) === 'digest-mismatch',
@@ -446,7 +446,7 @@ test('desktop verify failure recovers installed bytes and prior receipt exactly'
     const first = desktopTransaction.preview(box.root, original, 'desktop-binding');
     desktopTransaction.apply(box.root, original, 'desktop-binding', first.digest, () => {});
     const targetPath = join(box.root, 'opencode.json');
-    const receiptBefore = readFileSync(join(box.root, '.agent-trails.json'));
+    const receiptBefore = readFileSync(join(box.root, '.codysseus.json'));
     const second = desktopTransaction.preview(box.root, replacement, 'desktop-binding');
 
     assert.throws(
@@ -456,7 +456,7 @@ test('desktop verify failure recovers installed bytes and prior receipt exactly'
       (error: unknown) => errorCode(error) === 'verify-failed',
     );
     assert.equal(readFileSync(targetPath, 'utf8'), 'desktop-original');
-    assert.deepEqual(readFileSync(join(box.root, '.agent-trails.json')), receiptBefore);
+    assert.deepEqual(readFileSync(join(box.root, '.codysseus.json')), receiptBefore);
   } finally {
     box.cleanup();
   }

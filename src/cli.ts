@@ -113,7 +113,7 @@ function parseCliArgs(args: readonly string[]): CliOptions {
 }
 
 function helpText(): string {
-  return `Agent Trails offline catalog preview
+  return `Codysseus offline catalog preview
 
 Usage:
   node src/cli.ts --demo [--json]
@@ -214,7 +214,7 @@ function parseRankCliArgs(args: readonly string[]): RankCliOptions {
 }
 
 function rankHelpText(): string {
-  return `Agent Trails offline ranking
+  return `Codysseus offline ranking
 
 Usage:
   node src/cli.ts rank --demo [filters] [--json]
@@ -257,7 +257,7 @@ function renderRankSummaryTable(output: RankOutput): string {
 }
 
 function renderRankRealText(output: RankOutput): string {
-  return `Agent Trails rank summary
+  return `Codysseus rank summary
 offline only | access unverified | no routing or activation
 
 ${renderRankSummaryTable(output)}
@@ -287,7 +287,7 @@ function renderRankDemoText(output: RankOutput): string {
       ]];
     }),
   );
-  return `Agent Trails synthetic rank demo
+  return `Codysseus synthetic rank demo
 offline only | synthetic data | access unverified | no routing or activation
 
 Picks
@@ -445,7 +445,7 @@ function parseSetupCliArgs(args: readonly string[]): SetupCliOptions {
 }
 
 function setupHelpText(): string {
-  return `Agent Trails offline ACP setup preview
+  return `Codysseus offline ACP setup preview
 
 Usage:
   node src/cli.ts setup preview --demo [--public-cleared] [--full] [--json]
@@ -470,7 +470,7 @@ Desktop GROUP and ACP --group are one of free-private, free-public, or included-
 Team CLIENT is opencode-desktop (default) or devin-acp.
 Real-input --workspace is project-scoped only (global OpenCode settings directories are always rejected) and aggregate-only.
 Real-input --acp-dir writes acp-*.json profiles with least-privilege policies, mode 0600, no providers block, and client devin-acp; global OpenCode, Devin, and Windsurf directories are always rejected.
-Activation is fail-closed: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT matching CLIENT or all models are removed and requests blocked.
+Activation is fail-closed: launch OpenCode 2.6.3 or 2.6.6 with CODYSSEUS_CLIENT matching CLIENT or all models are removed and requests blocked.
 
 The preview is offline. It never writes provider configuration, verifies access, activates a model, or treats observation as entitlement.`;
 }
@@ -491,7 +491,7 @@ function renderSetupDemoText(profiles: readonly Profile[]): string {
     profile.defaultId ?? '(none)',
     profile.blockers.join(',') || '(none)',
   ]);
-  return `Agent Trails synthetic ACP setup preview
+  return `Codysseus synthetic ACP setup preview
 offline only | synthetic data | no writes | access unverified
 
 Choices
@@ -521,7 +521,7 @@ function setupAggregate(profiles: readonly Profile[]) {
 
 function renderSetupRealText(profiles: readonly Profile[]): string {
   const aggregate = setupAggregate(profiles);
-  return `Agent Trails ACP setup summary
+  return `Codysseus ACP setup summary
 offline only | no writes | access unverified | aggregate only
 
 ${renderTable(['Metric', 'Count'], [
@@ -583,7 +583,7 @@ function setupClient(value: string | undefined): TeamClient {
 }
 
 function renderSandboxText(action: string, value: unknown, desktop?: Group): string {
-  return `Agent Trails synthetic ${desktop === undefined ? 'ACP' : 'OpenCode Desktop'} sandbox ${action}
+  return `Codysseus synthetic ${desktop === undefined ? 'ACP' : 'OpenCode Desktop'} sandbox ${action}
 offline static verification only | synthetic data | no protocol run
 
 ${JSON.stringify(value, null, 2)}`;
@@ -610,12 +610,12 @@ function renderWorkspaceText(
   } else {
     rows.push(['restored', value.restored ? 'yes' : 'no']);
   }
-  return `Agent Trails OpenCode Desktop workspace ${action}
+  return `Codysseus OpenCode Desktop workspace ${action}
 offline static verification only | aggregate only | no protocol run
 
 ${renderTable(['Metric', 'Value'], rows)}
 
-Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=opencode-desktop; unmarked launches fail closed (all models removed).
+Activation: launch OpenCode 2.6.3 or 2.6.6 with CODYSSEUS_CLIENT=opencode-desktop; unmarked launches fail closed (all models removed).
 Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, and paths.`;
 }
 
@@ -644,12 +644,12 @@ function renderTeamWorkspaceText(
   } else {
     rows.push(['restored', value.restored ? 'yes' : 'no']);
   }
-  return `Agent Trails Team workspace ${action}
+  return `Codysseus Team workspace ${action}
 offline static verification only | aggregate only | no protocol run
 
 ${renderTable(['Metric', 'Value'], rows)}
 
-Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=${client}; unmarked launches fail closed (all models removed).
+Activation: launch OpenCode 2.6.3 or 2.6.6 with CODYSSEUS_CLIENT=${client}; unmarked launches fail closed (all models removed).
 Privacy note: real-input workspace output is aggregate only and omits model identifiers, provider names, families, pools, and paths.`;
 }
 
@@ -681,12 +681,12 @@ function renderAcpProfilesText(
   } else {
     rows.push(['restored', value.restored ? 'yes' : 'no']);
   }
-  return `Agent Trails Devin Desktop ACP profiles ${action}
+  return `Codysseus Devin Desktop ACP profiles ${action}
 offline static verification only | aggregate only | no protocol run
 
 ${renderTable(['Metric', 'Value'], rows)}
 
-Activation: launch OpenCode 2.6.3 or 2.6.6 with AGENT_TRAILS_CLIENT=devin-acp; unmarked launches fail closed (all models removed).
+Activation: launch OpenCode 2.6.3 or 2.6.6 with CODYSSEUS_CLIENT=devin-acp; unmarked launches fail closed (all models removed).
 Privacy note: real-input ACP profile output is aggregate only and omits model identifiers, provider names, labels, and paths.`;
 }
 
@@ -1008,14 +1008,14 @@ function renderSummary(catalog: Catalog, sections: readonly CatalogSection[]): s
     rows.push([group, String(catalog.listings.filter((row) => row.group === group).length)]);
   }
   rows.push(['Selected plan IDs', String(catalog.selectedPlanIds.length)]);
-  return `Agent Trails | Offline preview | Access unverified | No routing
+  return `Codysseus | Offline preview | Access unverified | No routing
 ${renderTable(['Source or group', 'Count'], rows)}
 Use --json for details. Keep local selections private.`;
 }
 
 function renderText(catalog: Catalog, sections: readonly CatalogSection[]): string {
   const selected = catalog.selectedPlanIds.length === 0 ? '(none)' : catalog.selectedPlanIds.join(', ');
-  return `Agent Trails catalog preview
+  return `Codysseus catalog preview
 offline only | access unverified | no routing or activation
 
 Items by source
@@ -1137,7 +1137,7 @@ function parseTeamRunCliArgs(args: readonly string[]): TeamRunCliOptions {
 }
 
 function teamRunHelpText(): string {
-  return `Agent Trails real-input Team run driver
+  return `Codysseus real-input Team run driver
 
 Usage:
   node src/cli.ts team run --desktop GROUP --workspace DIR --roster FILE --intent simple|research|change --prompt TEXT [--test-cmd CMD] [--client opencode-desktop|devin-acp] [--timeout-ms N] --catalog FILE --inventory FILE --prices FILE [--evidence FILE] [--acp FILE] [--public-cleared] [--json]
@@ -1180,7 +1180,7 @@ function renderTeamRunText(result: TeamRunResult): string {
     ['gate.malformed', String(result.gate.malformed)],
     ['rolledBack', result.rolledBack ? 'yes' : 'no'],
   ];
-  return `Agent Trails Team run summary
+  return `Codysseus Team run summary
 aggregate only | loopback gate | rollback on exit
 
 ${renderTable(['Metric', 'Value'], rows)}

@@ -113,7 +113,7 @@ export type AcpProfilesInput = {
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
-const PLUGIN_DIGEST = '52786804b929cc5d8c6c5af03ec16f730f19a93d4da1579c2a7cf572d6a89416';
+const PLUGIN_DIGEST = 'e8a55b527520c01bde2d23ac682005a6db8e6bc5f5aaf406dba2c71e1ba66942';
 const EXAMPLE_PROVIDER = 'example-vendor';
 const EXAMPLE_PREFIX = `${EXAMPLE_PROVIDER}/`;
 const OVERRIDES = ['opencode.json', 'opencode.jsonc', '.opencode'] as const;
@@ -182,7 +182,7 @@ export function validateSandboxScope(root: string, port: number, checkOverrides 
   } catch {
     fail('invalid-sandbox');
   }
-  if (dirname(canonical) !== canonicalTmp || !/^agent-trails-[A-Za-z0-9_-]+$/.test(basename(canonical))) {
+  if (dirname(canonical) !== canonicalTmp || !/^codysseus-[A-Za-z0-9_-]+$/.test(basename(canonical))) {
     fail('invalid-sandbox');
   }
   if (typeof process.getuid === 'function' && direct.uid !== process.getuid()) fail('invalid-sandbox');

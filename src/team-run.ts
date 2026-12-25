@@ -251,7 +251,7 @@ function buildOpenCodeEnv(baseEnv: NodeJS.ProcessEnv, client: TeamClient): NodeJ
     if (key.startsWith('OPENCODE_') && key.includes('CONFIG')) continue;
     env[key] = value;
   }
-  env.AGENT_TRAILS_CLIENT = client;
+  env.CODYSSEUS_CLIENT = client;
   env.OPENCODE_DISABLE_AUTOUPDATE = 'true';
   return env;
 }
@@ -260,7 +260,7 @@ function buildTestEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
-    if (key === 'AGENT_TRAILS_CLIENT' || key.startsWith('OPENCODE_')) continue;
+    if (key === 'CODYSSEUS_CLIENT' || key.startsWith('OPENCODE_')) continue;
     env[key] = value;
   }
   return env;
@@ -396,7 +396,7 @@ export async function runTeamDriver(input: TeamRunInput, deps: TeamRunDeps = {})
     const io: TeamIO = {
       async turn(worker: Worker, authorize: () => boolean, signal: AbortSignal): Promise<TurnResult> {
         if (costAborted || interrupted || signal.aborted) return 'failed';
-        const sessionID = `ses_at_${randomBytes(12).toString('hex')}`;
+        const sessionID = `ses_cd_${randomBytes(12).toString('hex')}`;
         const modelArg = worker.effort === 'default' ? worker.id : `${worker.id}#${worker.effort}`;
         const rolePrompt = buildRolePrompt(worker.agent, input.intent, input.prompt, {
           leadSummary,

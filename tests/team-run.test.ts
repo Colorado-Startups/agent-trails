@@ -144,7 +144,7 @@ if (!args.includes('--standalone') || !args.includes('--archived') || format !==
 const cfg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'opencode.json'), 'utf8'));
 const opts = cfg.plugins[0].options;
 const expectedClient = process.env.SHIM_EXPECTED_CLIENT || opts.client;
-if (process.env.AGENT_TRAILS_CLIENT !== expectedClient) {
+if (process.env.CODYSSEUS_CLIENT !== expectedClient) {
   process.stderr.write('client mismatch\\n');
   process.exit(1);
 }
@@ -253,7 +253,7 @@ async function authorize() {
 function runCli(args: readonly string[], extraEnv: Record<string, string | undefined> = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.startsWith('OPENCODE_') || key === 'AGENT_TRAILS_CLIENT') delete env[key];
+    if (key.startsWith('OPENCODE_') || key === 'CODYSSEUS_CLIENT') delete env[key];
   }
   for (const [key, value] of Object.entries(extraEnv)) {
     if (value === undefined) delete env[key];
@@ -346,9 +346,9 @@ test('resolveOpenCodeBinary fails closed when no executable is on PATH', () => {
 });
 
 test('team run drives simple, research, and change intents end to end with redaction and rollback', () => {
-  const inputsDir = makeTempDir('agent-trails-trun-in-');
-  const ws = makeTempDir('agent-trails-trun-ws-');
-  const binDir = makeTempDir('agent-trails-trun-bin-');
+  const inputsDir = makeTempDir('codysseus-trun-in-');
+  const ws = makeTempDir('codysseus-trun-ws-');
+  const binDir = makeTempDir('codysseus-trun-bin-');
   const shimPath = join(binDir.path, 'opencode');
   const rosterPath = join(inputsDir.path, 'roster.json');
   const logPath = join(inputsDir.path, 'calls.ndjson');
@@ -449,7 +449,7 @@ test('team run drives simple, research, and change intents end to end with redac
       ...flags,
     ], { PATH: pathEnv, SHIM_INTENT: 'change', SHIM_EXPECTED_CLIENT: 'devin-acp' });
     assert.equal(textRes.status, 0, textRes.stderr);
-    assert.match(textRes.stdout, /^Agent Trails Team run summary/);
+    assert.match(textRes.stdout, /^Codysseus Team run summary/);
     assert.match(textRes.stdout, /team -> writer -> test -> reviewer/);
     assert.match(textRes.stdout, /testExecuted\s+\|\s+no/);
     assert.match(textRes.stdout, /testPassed\s+\|\s+yes/);
@@ -462,9 +462,9 @@ test('team run drives simple, research, and change intents end to end with redac
 });
 
 test('team run stops on failed test, blocked review, nonzero/null/missing cost, and throttling with rollback', () => {
-  const inputsDir = makeTempDir('agent-trails-trun-fail-in-');
-  const ws = makeTempDir('agent-trails-trun-fail-ws-');
-  const binDir = makeTempDir('agent-trails-trun-fail-bin-');
+  const inputsDir = makeTempDir('codysseus-trun-fail-in-');
+  const ws = makeTempDir('codysseus-trun-fail-ws-');
+  const binDir = makeTempDir('codysseus-trun-fail-bin-');
   const shimPath = join(binDir.path, 'opencode');
   const rosterPath = join(inputsDir.path, 'roster.json');
   const logPath = join(inputsDir.path, 'calls.ndjson');
@@ -567,9 +567,9 @@ test('team run stops on failed test, blocked review, nonzero/null/missing cost, 
 });
 
 test('team run restores pre-existing managed ordinary opencode.json verbatim on rollback', () => {
-  const inputsDir = makeTempDir('agent-trails-trun-restore-in-');
-  const ws = makeTempDir('agent-trails-trun-restore-ws-');
-  const binDir = makeTempDir('agent-trails-trun-restore-bin-');
+  const inputsDir = makeTempDir('codysseus-trun-restore-in-');
+  const ws = makeTempDir('codysseus-trun-restore-ws-');
+  const binDir = makeTempDir('codysseus-trun-restore-bin-');
   const shimPath = join(binDir.path, 'opencode');
   const rosterPath = join(inputsDir.path, 'roster.json');
   try {
@@ -603,9 +603,9 @@ test('team run restores pre-existing managed ordinary opencode.json verbatim on 
 });
 
 test('team run validates flags, global settings guard, overrides, policy checks, and public clearance', () => {
-  const inputsDir = makeTempDir('agent-trails-trun-pol-in-');
-  const ws = makeTempDir('agent-trails-trun-pol-ws-');
-  const xdg = makeTempDir('agent-trails-trun-pol-xdg-');
+  const inputsDir = makeTempDir('codysseus-trun-pol-in-');
+  const ws = makeTempDir('codysseus-trun-pol-ws-');
+  const xdg = makeTempDir('codysseus-trun-pol-xdg-');
   const xdgGlobal = join(xdg.path, 'opencode');
   mkdirSync(xdgGlobal, { mode: 0o700 });
   const rosterPath = join(inputsDir.path, 'roster.json');
@@ -618,11 +618,11 @@ test('team run validates flags, global settings guard, overrides, policy checks,
 
     const help = runCli(['team', 'run', '--help']);
     assert.equal(help.status, 0);
-    assert.match(help.stdout, /Agent Trails real-input Team run driver/);
+    assert.match(help.stdout, /Codysseus real-input Team run driver/);
 
     const helpTop = runCli(['team', '--help']);
     assert.equal(helpTop.status, 0);
-    assert.match(helpTop.stdout, /Agent Trails real-input Team run driver/);
+    assert.match(helpTop.stdout, /Codysseus real-input Team run driver/);
 
     for (const bad of [
       ['team', 'bad'],
@@ -735,9 +735,9 @@ test('team run validates flags, global settings guard, overrides, policy checks,
 });
 
 test('team run strips OpenCode env from --test-cmd, fails past 64 KiB output, and kills SIGTERM-ignoring child before rollback', () => {
-  const inputsDir = makeTempDir('agent-trails-trun-hard-in-');
-  const ws = makeTempDir('agent-trails-trun-hard-ws-');
-  const binDir = makeTempDir('agent-trails-trun-hard-bin-');
+  const inputsDir = makeTempDir('codysseus-trun-hard-in-');
+  const ws = makeTempDir('codysseus-trun-hard-ws-');
+  const binDir = makeTempDir('codysseus-trun-hard-bin-');
   const shimPath = join(binDir.path, 'opencode');
   const rosterPath = join(inputsDir.path, 'roster.json');
   const pidPath = join(inputsDir.path, 'child.pid');
@@ -747,9 +747,9 @@ test('team run strips OpenCode env from --test-cmd, fails past 64 KiB output, an
     writeShimOpenCode(binDir.path, shimPath);
     const pathEnv = `${binDir.path}:${dirname(process.execPath)}:/usr/bin:/bin`;
 
-    // --test-cmd sees neither AGENT_TRAILS_CLIENT nor OPENCODE_* vars
+    // --test-cmd sees neither CODYSSEUS_CLIENT nor OPENCODE_* vars
     writeFileSync(join(ws.path, 'note.txt'), 'initial\n');
-    const envCheckCmd = `${process.execPath} -e "const bad=Object.keys(process.env).filter(k=>k==='AGENT_TRAILS_CLIENT'||k.startsWith('OPENCODE_')); process.exit(bad.length===0?0:1);"`;
+    const envCheckCmd = `${process.execPath} -e "const bad=Object.keys(process.env).filter(k=>k==='CODYSSEUS_CLIENT'||k.startsWith('OPENCODE_')); process.exit(bad.length===0?0:1);"`;
     const envRes = runCli([
       'team', 'run',
       '--desktop', 'included-private',
@@ -792,7 +792,7 @@ process.on('SIGTERM', () => {});
 if (process.env.SHIM_PID_FILE) fs.writeFileSync(process.env.SHIM_PID_FILE, String(process.pid));
 setTimeout(() => {}, 30000);
 `;
-    const hangBin = makeTempDir('agent-trails-trun-hang-bin-');
+    const hangBin = makeTempDir('codysseus-trun-hang-bin-');
     try {
       const hangPath = join(hangBin.path, 'opencode');
       writeFileSync(hangPath, hangShim);

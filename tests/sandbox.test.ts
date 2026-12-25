@@ -16,7 +16,7 @@ function cli(args: readonly string[]) {
 }
 
 function sandbox() {
-  const rootPath = mkdtempSync(join(tmpdir(), 'agent-trails-test-'));
+  const rootPath = mkdtempSync(join(tmpdir(), 'codysseus-test-'));
   mkdirSync(join(rootPath, 'workspace'));
   return {
     root: rootPath,
@@ -147,7 +147,7 @@ test('override files at root or workspace are rejected before mutation and rollb
 test('sandbox validation rejects malformed roots, ports, digests, and non-demo apply', () => {
   const box = sandbox();
   try {
-    const wrongName = join(tmpdir(), 'not-agent-trails');
+    const wrongName = join(tmpdir(), 'not-codysseus');
     const badRoot = cli(['setup', 'preview', '--demo', '--sandbox', wrongName, '--port', String(port)]);
     assert.equal(badRoot.status, 1);
     assert.equal(badRoot.stderr.trim(), 'error: sandbox invalid-sandbox');
@@ -220,9 +220,9 @@ async function pluginHarness(options: { workspace?: string; location?: string; c
       removed.push(`${providerID}/${id}`);
     },
   };
-  const priorClient = process.env.AGENT_TRAILS_CLIENT;
-  if (options.client === undefined) process.env.AGENT_TRAILS_CLIENT = 'devin-acp';
-  else process.env.AGENT_TRAILS_CLIENT = options.client;
+  const priorClient = process.env.CODYSSEUS_CLIENT;
+  if (options.client === undefined) process.env.CODYSSEUS_CLIENT = 'devin-acp';
+  else process.env.CODYSSEUS_CLIENT = options.client;
   try {
     await plugin.setup({
       app: { version: options.version ?? '2.6.3' },
@@ -240,8 +240,8 @@ async function pluginHarness(options: { workspace?: string; location?: string; c
       },
     });
   } finally {
-    if (priorClient === undefined) delete process.env.AGENT_TRAILS_CLIENT;
-    else process.env.AGENT_TRAILS_CLIENT = priorClient;
+    if (priorClient === undefined) delete process.env.CODYSSEUS_CLIENT;
+    else process.env.CODYSSEUS_CLIENT = priorClient;
   }
   const handler = hooks.get('model.request');
   assert.ok(handler);
@@ -269,8 +269,8 @@ test('plugin accepts scoped build and plan requests and marks their headers', as
   for (const agent of ['build', 'plan']) {
     const event = request({ agent });
     handler(event);
-    assert.equal(event.headers['x-agent-trails-kind'], 'primary');
-    assert.equal(event.headers['x-agent-trails-agent'], agent);
+    assert.equal(event.headers['x-codysseus-kind'], 'primary');
+    assert.equal(event.headers['x-codysseus-agent'], agent);
   }
   assert.throws(() => handler(request({ agent: 'general' })), /Blocked by ACP profile/);
 });
@@ -301,7 +301,7 @@ test('plugin accepts the desktop client only when both scoped config and environ
   const desktop = await pluginHarness({ client: 'opencode-desktop', optionClient: 'opencode-desktop' });
   const event = request();
   desktop.handler(event);
-  assert.equal(event.headers['x-agent-trails-kind'], 'primary');
+  assert.equal(event.headers['x-codysseus-kind'], 'primary');
   assert.deepEqual(desktop.removed, ['other-vendor/model-x']);
 
   const missingOption = await pluginHarness({ client: 'opencode-desktop' });
@@ -312,7 +312,7 @@ test('plugin accepts the desktop client only when both scoped config and environ
   const verified266 = await pluginHarness({ version: '2.6.6' });
   const event266 = request();
   verified266.handler(event266);
-  assert.equal(event266.headers['x-agent-trails-kind'], 'primary');
+  assert.equal(event266.headers['x-codysseus-kind'], 'primary');
   assert.deepEqual(verified266.removed, ['other-vendor/model-x']);
 
   const unverified267 = await pluginHarness({ version: '2.6.7' });

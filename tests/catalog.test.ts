@@ -247,7 +247,7 @@ test('CLI rejects invalid flags and input flags mixed with demo', () => {
 });
 
 test('CLI rejects a tampered pinned export without leaking paths', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-trails-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'codysseus-test-'));
   try {
     const pylon = join(dir, 'pylon');
     mkdirSync(pylon);
